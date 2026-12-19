@@ -1,5 +1,6 @@
-import { createHash, timingSafeEqual } from 'node:crypto'
 import { Router } from 'express'
+import { permit } from '../auth/access.js'
+import type { ReviewService } from '../review/service.js'
 import { fieldNames, type Calendar, type ReviewFields } from './candidates.js'
 import type { OcrRepository } from './repository.js'
 
@@ -23,10 +24,9 @@ function readReview(body: unknown) {
   return { baseRevision, fields: { ...values, dateCalendar } satisfies ReviewFields }
 }
 
-export function createOcrRouter(repository: OcrRepository, reviewerKey: string | undefined) {
+export function createOcrRouter(repository: OcrRepository, review: ReviewService) {
   const router = Router()
   const path = '/:registrationId/documents/:documentId/ocr'
-  const keyHash = reviewerKey ? createHash('sha256').update(reviewerKey).digest() : undefined
 
   router.use(path, (_request, response, next) => {
     response.set('Cache-Control', 'no-store')
@@ -40,11 +40,13 @@ export function createOcrRouter(repository: OcrRepository, reviewerKey: string |
       response.status(404).json({ error: 'Document not found.' })
       return
     }
-    response.json({ ...extraction, reviewEnabled: Boolean(keyHash) })
+    const readOnly = review.status(registrationId) === 'Approved'
+    response.json({ ...extraction, reviewEnabled: request.authUser?.role === 'Reviewer' && !readOnly, readOnly })
   })
 
   router.post(`${path}/retry`, (request, response) => {
     const { registrationId, documentId } = request.params
+    review.assertMutable(registrationId)
     const extraction = repository.get(registrationId, documentId)
     if (!extraction) {
       response.status(404).json({ error: 'Document not found.' })
@@ -55,16 +57,7 @@ export function createOcrRouter(repository: OcrRepository, reviewerKey: string |
     }
   })
 
-  router.put(`${path}/review`, (request, response) => {
-    if (!keyHash) {
-      response.status(403).json({ error: 'Reviewer access has not been configured.' })
-      return
-    }
-    const key = /^Bearer (\S+)$/i.exec(request.get('Authorization') ?? '')?.[1]
-    if (!key || !timingSafeEqual(keyHash, createHash('sha256').update(key).digest())) {
-      response.status(403).json({ error: 'Enter a valid reviewer access key.' })
-      return
-    }
+  router.put(`${path}/review`, permit('Reviewer'), (request, response) => {
     const { registrationId, documentId } = request.params
     if (!repository.get(registrationId, documentId)) {
       response.status(404).json({ error: 'Document not found.' })

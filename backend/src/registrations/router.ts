@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { Router } from 'express'
+import { permit } from '../auth/access.js'
 import type { Registration, RegistrationInput, RegistrationRepository } from './repository.js'
 
 const fields = {
@@ -52,7 +53,7 @@ export function createRegistrationsRouter(repository: RegistrationRepository) {
     response.json(await repository.list())
   })
 
-  router.post('/', async (request, response) => {
+  router.post('/', permit('Registration Officer'), async (request, response) => {
     const { input, fieldErrors } = validateRegistration(request.body)
     if (Object.keys(fieldErrors).length > 0) {
       response.status(400).json({ error: 'Check the registration fields.', fieldErrors })
@@ -72,6 +73,23 @@ export function createRegistrationsRouter(repository: RegistrationRepository) {
     }
 
     response.json(registration)
+  })
+
+  router.put('/:id', permit('Registration Officer'), async (request, response) => {
+    const { input, fieldErrors } = validateRegistration(request.body)
+    if (Object.keys(fieldErrors).length > 0) {
+      response.status(400).json({ error: 'Check the registration fields.', fieldErrors })
+      return
+    }
+    if (!await repository.findById(request.params.id)) {
+      response.status(404).json({ error: 'Registration not found.' })
+      return
+    }
+    if (!await repository.update(request.params.id, input)) {
+      response.status(409).json({ error: 'Registration details can only be edited before submission or during corrections.' })
+      return
+    }
+    response.json(await repository.findById(request.params.id))
   })
 
   return router

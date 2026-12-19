@@ -1,4 +1,8 @@
 import { useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react'
+import { Button, ButtonLink } from '../components/Button'
+import Dialog from '../components/Dialog'
+import { Field } from '../components/Field'
+import { Alert, EmptyState, LoadingState, LoadError } from '../components/Feedback'
 import { api } from '../lib/api'
 import { useApiQuery } from '../lib/useApiQuery'
 import { documentError, uploadDocument, type DocumentCollection, type RegistrationDocument } from './documentUploads'
@@ -18,7 +22,11 @@ function fileSize(bytes: number) {
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 
-export default function RegistrationDocuments({ registrationId }: { registrationId: string }) {
+export default function RegistrationDocuments({ registrationId, readOnly = false, onDocumentsChanged }: {
+  registrationId: string
+  readOnly?: boolean
+  onDocumentsChanged?: () => void
+}) {
   const path = `/registrations/${encodeURIComponent(registrationId)}/documents`
   const { query, reload } = useApiQuery<DocumentCollection>(path)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -31,6 +39,9 @@ export default function RegistrationDocuments({ registrationId }: { registration
   const [dragging, setDragging] = useState(false)
   const [progress, setProgress] = useState<{ id: number; percent: number }>()
   const [deletingId, setDeletingId] = useState<string>()
+  const [pendingDelete, setPendingDelete] = useState<RegistrationDocument>()
+  const [deleteError, setDeleteError] = useState('')
+  const [categoryError, setCategoryError] = useState('')
   const [notice, setNotice] = useState('')
   const [problem, setProblem] = useState('')
   const locked = Boolean(progress || deletingId)
@@ -38,7 +49,7 @@ export default function RegistrationDocuments({ registrationId }: { registration
   useEffect(() => () => upload.current?.abort(), [])
 
   function addFiles(files: FileList | File[]) {
-    if (locked || query.status !== 'ready') return
+    if (locked || readOnly || query.status !== 'ready') return
     const accepted: QueuedFile[] = []
     const errors: string[] = []
     for (const file of Array.from(files)) {
@@ -65,7 +76,7 @@ export default function RegistrationDocuments({ registrationId }: { registration
     event.preventDefault()
     if (upload.current || deletingId || !queue.length) return
     if (!categoryId) {
-      setProblem('Choose a document category before uploading.')
+      setCategoryError('Choose a category for these files.')
       category.current?.focus()
       return
     }
@@ -98,20 +109,24 @@ export default function RegistrationDocuments({ registrationId }: { registration
     if (saved) setNotice(`${saved} ${saved === 1 ? 'document uploaded' : 'documents uploaded'}.`)
     if (failed) setProblem('Review the file errors before retrying.')
     reload()
+    if (saved) onDocumentsChanged?.()
   }
 
   async function deleteDocument(document: RegistrationDocument) {
-    if (locked || !window.confirm(`Delete "${document.originalName}" from this registration?`)) return
+    if (locked) return
     setDeletingId(document.id)
+    setDeleteError('')
     setNotice('')
     setProblem('')
     try {
       await api.remove(`${path}/${encodeURIComponent(document.id)}`)
       setNotice(`Deleted ${document.originalName}.`)
-      heading.current?.focus()
+      setPendingDelete(undefined)
+      requestAnimationFrame(() => heading.current?.focus())
       reload()
+      onDocumentsChanged?.()
     } catch (error) {
-      setProblem(documentError(error, 'Could not delete the document. Try again.'))
+      setDeleteError(documentError(error, 'Could not delete the document. Check the connection and try again.'))
     } finally {
       setDeletingId(undefined)
     }
@@ -121,34 +136,31 @@ export default function RegistrationDocuments({ registrationId }: { registration
     <section className="panel documents-panel" aria-labelledby="supporting-documents">
       <div className="documents-heading">
         <h2 id="supporting-documents" tabIndex={-1} ref={heading}>Supporting documents</h2>
-        <p className="muted">Document categories are provisional for the Catalyst MVP.</p>
       </div>
 
-      {notice && <p className="registration-success" role="status">{notice}</p>}
-      {problem && <p className="documents-error" role="alert">{problem}</p>}
-      {query.status === 'loading' && <p className="muted" role="status">Loading documents…</p>}
-      {query.status === 'error' && (
-        <div className="documents-load-error">
-          <p role="alert">Could not load the documents for this registration.</p>
-          <button className="refresh-button registration-button" onClick={reload}>Try again</button>
-        </div>
-      )}
+      {notice && <Alert tone="success">{notice}</Alert>}
+      {problem && <Alert>{problem}</Alert>}
+      {query.status === 'loading' && <LoadingState>Loading supporting documents…</LoadingState>}
+      {query.status === 'error' && <LoadError message="Could not load the documents for this registration." onRetry={reload} />}
       {query.status === 'ready' && (
         <>
-          <form className="documents-form" onSubmit={submit} aria-label="Upload supporting documents">
-            <div className="registration-field documents-category">
-              <label htmlFor="document-category">Document category</label>
+          {!readOnly && <form className="documents-form" onSubmit={submit} aria-label="Upload supporting documents">
+            <div className="documents-category">
+              <Field htmlFor="document-category" label="Document category" error={categoryError}>
               <select
                 id="document-category"
                 value={categoryId}
-                onChange={(event) => setCategoryId(event.target.value)}
+                onChange={(event) => { setCategoryId(event.target.value); setCategoryError('') }}
                 ref={category}
                 disabled={locked}
                 aria-required="true"
+                aria-invalid={categoryError ? true : undefined}
+                aria-describedby={categoryError ? 'document-category-error' : undefined}
               >
                 <option value="">Select a category</option>
                 {query.data.categories.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
               </select>
+              </Field>
             </div>
 
             <div
@@ -183,15 +195,13 @@ export default function RegistrationDocuments({ registrationId }: { registration
                   event.currentTarget.value = ''
                 }}
               />
-              <button
-                className="refresh-button registration-button"
-                type="button"
+              <Button
                 aria-describedby="document-formats"
                 disabled={locked}
                 onClick={() => picker.current?.click()}
               >
                 Choose files
-              </button>
+              </Button>
             </div>
 
             {queue.length > 0 && (
@@ -209,31 +219,30 @@ export default function RegistrationDocuments({ registrationId }: { registration
                       )}
                       {error && progress?.id !== id && <span className="documents-file-error">{error}</span>}
                     </div>
-                    <button
-                      className="documents-action"
-                      type="button"
+                    <Button
+                      variant="quiet"
                       aria-label={`Remove ${file.name} from the upload queue`}
                       disabled={locked}
                       onClick={() => setQueue((current) => current.filter((item) => item.id !== id))}
                     >
                       Remove
-                    </button>
+                    </Button>
                   </li>
                 ))}
               </ul>
             )}
 
             <div className="documents-upload-actions">
-              <button className="registration-button registration-primary" type="submit" disabled={locked || !queue.length}>
+              <Button variant="primary" type="submit" busy={Boolean(progress)} disabled={locked || !queue.length}>
                 {progress ? 'Uploading…' : queue.length ? `Upload ${queue.length} ${queue.length === 1 ? 'file' : 'files'}` : 'Upload files'}
-              </button>
+              </Button>
             </div>
-          </form>
+          </form>}
 
           <div className="documents-library">
-            <h3>Uploaded documents</h3>
+            {!readOnly && <h3>Uploaded documents</h3>}
             {query.data.documents.length === 0 ? (
-              <p className="muted">No documents uploaded yet.</p>
+              <EmptyState title="No documents uploaded" description={readOnly ? 'Uploaded files will appear here.' : 'Choose a category and select files to attach to this registration.'} />
             ) : (
               <ul aria-label="Uploaded documents">
                 {query.data.documents.map((document) => (
@@ -245,25 +254,23 @@ export default function RegistrationDocuments({ registrationId }: { registration
                       </span>
                     </div>
                     <div className="documents-record-actions">
-                      <a
-                        className="documents-action"
+                      <ButtonLink variant="quiet"
                         href={`#registrations/${registrationId}/documents/${document.id}/ocr`}
                         aria-label={`Review extracted text for ${document.originalName}`}
-                      >Review text</a>
-                      <a
-                        className="documents-action"
+                      >Review text</ButtonLink>
+                      <ButtonLink variant="quiet"
                         href={`/api${path}/${encodeURIComponent(document.id)}/preview`}
                         aria-label={`Preview ${document.originalName} (opens in a new tab)`}
                         target="_blank"
                         rel="noopener noreferrer"
-                      >Preview</a>
-                      <button
-                        className="documents-action documents-delete"
-                        type="button"
+                      >Preview</ButtonLink>
+                      {!readOnly && <Button
+                        variant="quiet" className="documents-delete"
+                        aria-haspopup="dialog"
                         aria-label={`Delete ${document.originalName}`}
-                        onClick={() => void deleteDocument(document)}
+                        onClick={() => { setDeleteError(''); setPendingDelete(document) }}
                         disabled={locked}
-                      >{deletingId === document.id ? 'Deleting…' : 'Delete'}</button>
+                      >Delete</Button>}
                     </div>
                   </li>
                 ))}
@@ -271,6 +278,18 @@ export default function RegistrationDocuments({ registrationId }: { registration
             )}
           </div>
         </>
+      )}
+      {pendingDelete && (
+        <Dialog title="Delete supporting document?" description={`“${pendingDelete.originalName}” will be removed from this registration.`}
+          busy={Boolean(deletingId)} onDismiss={() => setPendingDelete(undefined)}>
+          {deleteError && <Alert>{deleteError}</Alert>}
+          <div className="ui-dialog-actions">
+            <Button disabled={Boolean(deletingId)} onClick={() => setPendingDelete(undefined)}>Cancel</Button>
+            <Button variant="danger" busy={Boolean(deletingId)} onClick={() => void deleteDocument(pendingDelete)}>
+              {deletingId ? 'Deleting…' : 'Delete document'}
+            </Button>
+          </div>
+        </Dialog>
       )}
     </section>
   )

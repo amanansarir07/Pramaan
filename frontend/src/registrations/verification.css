@@ -1,0 +1,165 @@
+.verification-meta {
+  display: grid;
+  gap: 3px;
+  margin-bottom: 16px;
+  color: #465963;
+  font-size: 14px;
+}
+
+.verification-stale {
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border-radius: 6px;
+  background: #faf0e8;
+  color: #7d4522;
+  font-size: 14px;
+}
+
+.verification-panel {
+  padding: 0;
+}
+
+.verification-panel-heading,
+.verification-item-heading,
+.verification-filter {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.verification-panel-heading {
+  justify-content: space-between;
+  padding: 16px 24px;
+  border-bottom: 1px solid #e3e6e3;
+}
+
+.verification-item-heading {
+  margin-bottom: 6px;
+}
+
+.verification-filter {
+  font-size: 14px;
+}
+
+.verification-filter select {
+  padding: 7px 10px;
+  border: 1px solid #a6b3af;
+  border-radius: 6px;
+  background: #fff;
+  color: #182b3e;
+}
+
+.verification-filter select:focus-visible {
+  outline: 2px solid #16776e;
+  outline-offset: 2px;
+}
+
+.verification-empty,
+.verification-finding {
+  padding: 15px 24px;
+}
+
+.verification-finding {
+  font-size: 14px;
+}
+
+.verification-finding + .verification-finding {
+  border-top: 1px solid #e3e6e3;
+}
+
+.verification-item-heading h3 {
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.verification-badge {
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: #edf1f2;
+  color: #425965;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.verification-badge[data-status="Match"] {
+  background: #eaf3ef;
+  color: #16645b;
+}
+
+.verification-badge[data-status="Possible mismatch"] {
+  background: #faf0e8;
+  color: #7d4522;
+}
+
+.verification-badge[data-status="Mismatch"] {
+  background: #fcf0ed;
+  color: #952e24;
+}
+
+.verification-evidence {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.verification-source {
+  padding: 10px 12px;
+  border-left: 2px solid #dae4df;
+  background: #fcfbf8;
+  overflow-wrap: anywhere;
+}
+
+.verification-source a {
+  color: #166d65;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.verification-origin,
+.verification-value small {
+  display: block;
+  color: #5f6c72;
+  font-size: 12px;
+}
+
+.verification-value {
+  margin-top: 6px;
+}
+
+.verification-action,
+.verification-advisory {
+  margin-top: 7px;
+}
+
+.verification-action strong,
+.verification-advisory strong {
+  margin-right: 5px;
+  font-weight: 650;
+}
+
+.verification-load-error button {
+  margin-top: 8px;
+}
+
+@media (max-width: 570px) {
+  .verification-panel-heading,
+  .verification-finding,
+  .verification-empty {
+    padding-inline: 15px;
+  }
+
+  .verification-evidence {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.verification-finding[data-finding-status="Mismatch"] {
+  border-inline-start: 4px solid var(--danger-ink);
+}
+
+.verification-finding[data-finding-status="Possible mismatch"] {
+  border-inline-start: 4px dashed var(--warning-ink);
+}

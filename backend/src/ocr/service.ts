@@ -49,7 +49,7 @@ export function startOcrService(repository: OcrRepository) {
   function tick() {
     if (running) return
     running = processNext()
-      .catch((error: unknown) => console.error('Could not update the OCR queue:', error))
+      .catch(() => console.error('Could not update the OCR queue.'))
       .finally(() => { running = undefined })
   }
 

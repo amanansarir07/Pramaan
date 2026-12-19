@@ -1,0 +1,55 @@
+.login-screen {
+  display: grid;
+  grid-template-columns: minmax(240px, 0.85fr) minmax(0, 1.15fr);
+  width: min(900px, calc(100% - 48px));
+  min-height: 510px;
+  margin: max(24px, calc((100dvh - 510px) / 2)) auto;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.login-brand-panel {
+  display: flex;
+  flex-direction: column;
+  padding: 44px 38px;
+  background: var(--ink);
+  color: var(--canvas);
+}
+.login-brand { display: grid; font-size: 40px; font-weight: 750; line-height: 1.15; }
+.login-brand small { margin-top: 4px; color: #b5d8cf; font-size: 21px; font-weight: 500; }
+.login-brand .brand-dot { color: #6dc0ac; }
+.login-brand-panel p { margin-top: 28px; max-width: 230px; color: #d7e3e5; }
+.login-event { margin-top: auto; padding-top: 28px; color: #b5d8cf; font-size: 13px; }
+.login-panel, .login-loading { display: grid; place-items: center; padding: 36px; }
+.login-loading { min-height: 70dvh; align-content: center; gap: 12px; }
+.login-content { width: min(100%, 340px); }
+.login-content h1 { margin-bottom: 4px; }
+.login-form fieldset, .account-form fieldset { display: grid; gap: 16px; min-width: 0; }
+.login-form { margin-top: 22px; }
+.login-support { margin-top: 18px; }
+.login-password-control {
+  display: flex;
+  gap: var(--space-2);
+}
+.login-password-control .ui-button { white-space: nowrap; }
+.authenticated-topbar, .session-account {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+.session-account small, .account-username { display: block; color: var(--ink-muted); }
+.account-form { display: grid; gap: var(--space-3); margin-top: var(--space-4); }
+.account-checkbox { display: flex; gap: var(--space-2); align-items: center; }
+.account-table td { overflow-wrap: anywhere; }
+
+@media (max-width: 650px) {
+  .login-screen { grid-template-columns: 1fr; width: calc(100% - 28px); min-height: 0; margin: 14px auto; }
+  .login-brand-panel { padding: 20px 24px; }
+  .login-brand { font-size: 32px; }
+  .login-brand-panel p { margin-top: 12px; max-width: none; }
+  .login-event { padding-top: 10px; }
+  .login-panel { padding: 24px; }
+}

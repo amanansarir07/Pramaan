@@ -1,9 +1,9 @@
 @import "tailwindcss";
 
 :root {
-  font-family: Inter, "Segoe UI", sans-serif;
-  color: #182b3e;
-  background: #f7f6f2;
+  font-family: Inter, "Segoe UI Variable", "Segoe UI", sans-serif;
+  color: var(--ink);
+  background: var(--canvas);
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
   font-weight: 400;
@@ -22,49 +22,54 @@ button, a {
   -webkit-tap-highlight-color: transparent;
 }
 
-button:focus-visible, a:focus-visible {
-  outline: 2px solid #16776e;
-  outline-offset: 4px;
+:is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
 }
 
 .app-shell {
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
+  grid-template-columns: 216px minmax(0, 1fr);
   min-height: 100dvh;
 }
 
 .sidebar {
-  background: #fff;
-  border-right: 1px solid #e3e6e3;
-  padding: 30px 20px;
+  position: sticky;
+  top: 0;
+  align-self: start;
+  height: 100dvh;
+  overflow-y: auto;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  padding: var(--space-5) var(--space-3);
   display: flex;
   flex-direction: column;
-  gap: 42px;
+  gap: var(--space-6);
 }
 
 .brand {
   display: flex;
   flex-direction: column;
   text-decoration: none;
-  color: #182b3e;
-  padding-left: 12px;
-  font-size: 29px;
+  color: var(--ink);
+  padding-left: var(--space-3);
+  font-size: 26px;
   font-weight: 700;
   letter-spacing: -1.2px;
 }
 
 .brand-dot {
-  color: #16776e;
+  color: var(--accent);
 }
 
 .brand small {
   font-size: 14px;
   font-weight: 500;
   letter-spacing: 0;
-  color: #64756f;
+  color: var(--ink-muted);
 }
 
-nav {
+.main-navigation {
   display: grid;
   gap: 6px;
 }
@@ -76,72 +81,69 @@ nav {
   padding: 12px;
   border-radius: 6px;
   text-decoration: none;
-  color: #5b686e;
+  color: var(--ink-muted);
   font-size: 14px;
-  font-weight: 500;
+  font-weight: 600;
+  border-left: 3px solid transparent;
 }
 
-.nav-link:hover,
-.nav-link.active {
-  background: #eaf3ef;
-  color: #166d65;
+.nav-link:hover, .nav-link.active {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
-.sidebar-footer {
-  margin-top: auto;
-  padding: 12px;
-  color: #68746f;
-  font-size: 12px;
-}
+.nav-link.active { border-left-color: var(--accent); }
 
 .workspace {
   min-width: 0;
 }
 
 .topbar {
-  padding: 23px 40px;
-  border-bottom: 1px solid #e3e6e3;
+  padding: var(--space-3) var(--space-7);
+  border-bottom: 1px solid var(--border);
   font-size: 13px;
-  color: #5f6c72;
-  background: #fcfbf8;
+  color: var(--ink-muted);
+  background: var(--surface-warm);
 }
 
 .main-content {
-  max-width: 1000px;
+  max-width: 1180px;
   margin: 0 auto;
-  padding: 48px 40px;
+  padding: var(--space-6) var(--space-7);
 }
 
 .page-heading {
-  margin-bottom: 34px;
+  margin-bottom: var(--space-5);
 }
 
 h1 {
-  font-size: clamp(30px, 4vw, 40px);
-  font-weight: 650;
-  letter-spacing: -1.4px;
-  margin: 0 0 10px;
+  font-size: clamp(27px, 3vw, 36px);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.8px;
+  margin: 0 0 var(--space-2);
+  overflow-wrap: anywhere;
 }
 
 h2 {
-  font-size: 17px;
-  font-weight: 650;
+  font-size: 18px;
+  font-weight: 700;
   letter-spacing: -0.25px;
 }
 
 .page-heading p, .muted {
-  color: #5f6c72;
+  color: var(--ink-muted);
   font-size: 14px;
   line-height: 1.7;
 }
 
 .panel {
-  background: #fff;
-  border: 1px solid #e0e5e1;
-  border-radius: 12px;
-  padding: 25px;
-  margin-bottom: 20px;
-  scroll-margin-top: 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--space-5);
+  margin-bottom: var(--space-4);
+  scroll-margin-top: var(--space-4);
 }
 
 .refresh-button {
@@ -167,73 +169,45 @@ h2 {
 
 .connection-state {
   display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 18px;
-  margin: 22px 0;
-  border-radius: 8px;
-}
-
-.connection-state strong {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
   font-size: 14px;
-  font-weight: 600;
+}
+.connection-state > p { flex-basis: 100%; }
+
+.skip-main {
+  position: fixed;
+  z-index: 5;
+  top: 8px;
+  left: 8px;
+  clip-path: inset(50%);
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--ink);
+  color: #fff;
+}
+.skip-main:focus { clip-path: none; }
+
+.topbar.authenticated-topbar { justify-content: flex-end; }
+.topbar [role="alert"] { width: 100%; text-align: right; }
+
+@media (max-width: 900px) {
+  .app-shell { grid-template-columns: 176px minmax(0, 1fr); }
+  .main-content, .topbar { padding-inline: var(--space-5); }
 }
 
-.connection-state p {
-  font-size: 13px;
-  margin-top: 5px;
-  line-height: 1.6;
-}
-
-.connected {
-  background: #e8f4ed;
-  color: #216a4b;
-}
-
-.disconnected {
-  background: #faf0e8;
-  color: #995220;
-}
-
-.checking {
-  background: #f0f3f5;
-  color: #516575;
-}
-
-.connection-details {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 20px;
-}
-
-.connection-details dt {
-  font-size: 12px;
-  color: #68746f;
-  margin-bottom: 5px;
-}
-
-.connection-details dd {
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
-
-.development-note {
-  margin-top: 20px;
-  padding: 14px;
-  background: #f7f7f4;
-  border-radius: 6px;
-  color: #67736d;
-  font-size: 13px;
-}
-
-@media (max-width: 700px) {
+@media (max-width: 680px) {
   .app-shell {
     grid-template-columns: 1fr;
   }
 
   .sidebar {
-    padding: 18px 20px;
-    gap: 18px;
+    position: static;
+    height: auto;
+    padding: var(--space-3) var(--space-4);
+    gap: var(--space-2);
     border-right: 0;
     border-bottom: 1px solid #e3e6e3;
   }
@@ -242,24 +216,23 @@ h2 {
     padding: 0;
   }
 
-  nav {
+  .main-navigation {
     display: flex;
     flex-wrap: wrap;
+    gap: var(--space-1);
   }
-
-  .sidebar-footer {
-    display: none;
-  }
+  .nav-link { padding: 7px 8px; min-height: 36px; border-left: 0; border-bottom: 2px solid transparent; }
+  .nav-link.active { border-bottom-color: var(--accent); }
 
   .topbar {
-    padding: 15px 20px;
+    padding: var(--space-2) var(--space-4);
   }
 
   .main-content {
-    padding: 30px 20px;
+    padding: var(--space-5) var(--space-4);
   }
 
   .panel {
-    padding: 20px;
+    padding: var(--space-4);
   }
 }

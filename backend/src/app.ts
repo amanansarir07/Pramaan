@@ -1,4 +1,11 @@
 import express, { type ErrorRequestHandler } from 'express'
+import type { DatabaseSync } from 'node:sqlite'
+import { authenticate, csrfProtection, permit } from './auth/access.js'
+import { createAdminRouter } from './auth/admin-router.js'
+import { PasswordBusy } from './auth/passwords.js'
+import { AuthRepository } from './auth/repository.js'
+import { createAuthRouter } from './auth/router.js'
+import { createSession, type sessionConfiguration } from './auth/session.js'
 import type { DocumentCategory } from './documents/categories.js'
 import type { SqliteDocumentRepository } from './documents/repository.js'
 import { createDocumentsRouter } from './documents/router.js'
@@ -6,10 +13,25 @@ import type { OcrRepository } from './ocr/repository.js'
 import { createOcrRouter } from './ocr/router.js'
 import type { RegistrationRepository } from './registrations/repository.js'
 import { createRegistrationsRouter } from './registrations/router.js'
+import { RegistrationWorkspaceRepository } from './registrations/workspace-repository.js'
+import { createRegistrationWorkspaceRouter } from './registrations/workspace-router.js'
+import { createReviewRouter } from './review/router.js'
+import { approvedMessage, ReviewConflict, type ReviewService } from './review/service.js'
+import type { VerificationAiProvider } from './verification/ai.js'
+import type { VerificationRepository } from './verification/repository.js'
+import { createVerificationRouter } from './verification/router.js'
 
 const handleError: ErrorRequestHandler = (error: unknown, _request, response, next) => {
   if (response.headersSent) {
     next(error)
+    return
+  }
+  if (error instanceof ReviewConflict || (error instanceof Error && error.message === approvedMessage)) {
+    response.status(409).json({ error: error.message })
+    return
+  }
+  if (error instanceof PasswordBusy) {
+    response.set('Retry-After', '2').status(503).json({ error: 'Sign-in services are busy. Try again in a moment.' })
     return
   }
 
@@ -19,7 +41,7 @@ const handleError: ErrorRequestHandler = (error: unknown, _request, response, ne
     return
   }
 
-  console.error(error)
+  console.error('A request failed due to an internal application error.')
   response.status(500).json({ error: 'Internal server error' })
 }
 
@@ -28,19 +50,45 @@ export function createApp(
   documents: SqliteDocumentRepository,
   categories: readonly DocumentCategory[],
   ocr: OcrRepository,
-  reviewerKey: string | undefined,
+  database: DatabaseSync,
+  authConfig: ReturnType<typeof sessionConfiguration>,
+  verification: VerificationRepository,
+  review: ReviewService,
+  ai?: VerificationAiProvider,
 ) {
   const app = express()
   app.disable('x-powered-by')
-  app.use(express.json())
+  if (authConfig.trustLoopbackProxy) app.set('trust proxy', 'loopback')
+  app.use('/api', (_request, response, next) => {
+    response.set({
+      'Cache-Control': 'no-store',
+      'Referrer-Policy': 'same-origin',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+    })
+    next()
+  })
+  app.use(express.json({ limit: '32kb' }))
 
   app.get('/api/health', (_request, response) => {
     response.json({ status: 'ok' })
   })
 
-  app.use('/api/registrations', createOcrRouter(ocr, reviewerKey))
-  app.use('/api/registrations', createDocumentsRouter(repository, documents, categories))
-  app.use('/api/registrations', createRegistrationsRouter(repository))
+  const users = new AuthRepository(database)
+  const sessions = createSession(database, authConfig)
+  const csrf = csrfProtection(authConfig.origin)
+  app.use('/api', sessions.middleware)
+  app.use('/api/auth', csrf, createAuthRouter(users, sessions.name, authConfig.secure))
+  app.use('/api/users', authenticate(users), permit('Administrator'), csrf, createAdminRouter(users))
+  const records = express.Router()
+  records.use(authenticate(users), permit('Registration Officer', 'Reviewer'), csrf)
+  records.use(createReviewRouter(repository, review))
+  records.use(createOcrRouter(ocr, review))
+  records.use(createVerificationRouter(repository, verification, review, ai))
+  records.use(createDocumentsRouter(repository, documents, categories, review))
+  records.use(createRegistrationWorkspaceRouter(new RegistrationWorkspaceRepository(database)))
+  records.use(createRegistrationsRouter(repository))
+  app.use('/api/registrations', records)
 
   app.use((_request, response) => {
     response.status(404).json({ error: 'Not found' })

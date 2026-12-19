@@ -1,4 +1,4 @@
-.ocr-filename,
+﻿.ocr-filename,
 .ocr-fields dd {
   overflow-wrap: anywhere;
 }
@@ -159,23 +159,6 @@
   min-width: 0;
 }
 
-.ocr-edit-field :is(select, textarea) {
-  width: 100%;
-  padding: 8px 11px;
-  border: 1px solid #a6b3af;
-  border-radius: 6px;
-  background: #fff;
-  font-size: 16px;
-}
-
-.ocr-edit-field select {
-  min-height: 44px;
-}
-
-.ocr-edit-field input + label {
-  margin-top: 8px;
-}
-
 .ocr-actions {
   justify-content: flex-end;
 }
@@ -191,5 +174,12 @@
 
   .ocr-preview-frame {
     min-height: 0;
+  }
+}
+
+@media (min-width: 821px) {
+  .ocr-preview {
+    position: sticky;
+    top: var(--space-4);
   }
 }

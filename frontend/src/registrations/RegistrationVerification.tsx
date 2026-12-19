@@ -1,0 +1,197 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useAuth } from '../auth/session'
+import { Button } from '../components/Button'
+import { Alert, EmptyState, LoadError, LoadingState, StatusBadge } from '../components/Feedback'
+import { api } from '../lib/api'
+import { useApiQuery } from '../lib/useApiQuery'
+import { documentError } from './documentUploads'
+import type { RegistrationStatus } from './registrations'
+import { calendarLabels, fieldLabels } from './verificationLabels'
+import './verification.css'
+
+const statuses = ['Match', 'Possible mismatch', 'Mismatch', 'Insufficient information'] as const
+type Status = (typeof statuses)[number]
+
+const aiObservations = {
+  possible_variant: 'The spellings may be variants of the same name.',
+  possibly_distinct: 'The spellings may refer to different names.',
+  unclear: 'The provider could not make a useful distinction.',
+}
+
+export interface Source {
+  name: string
+  documentId?: string
+  origin: string
+  values: { value: string; calendar?: keyof typeof calendarLabels; page?: number; pageConfidence: number | null }[]
+}
+
+export interface Finding {
+  field: keyof typeof fieldLabels
+  status: Status
+  reason: string
+  action: string
+  sources: Source[]
+  ai?: keyof typeof aiObservations
+}
+
+interface VerificationState {
+  status: RegistrationStatus
+  aiAvailable: boolean
+  stale: boolean
+  documents: { total: number; completed: number }
+  report: { findings: Finding[]; checkedAt: string; ai: 'Unavailable' | 'Not needed' | 'Completed' | 'Partial' | 'Failed' } | null
+}
+
+function showAiStatus(state: VerificationState) {
+  if (!state.aiAvailable) return 'AI-assisted comparison is unavailable.'
+  switch (state.report?.ai) {
+    case 'Completed': return 'AI provided advisory observations for eligible name comparisons.'
+    case 'Partial': return 'AI observations are available for some eligible comparisons.'
+    case 'Failed': return 'The AI provider returned no usable observations. Deterministic findings are available.'
+    case 'Not needed': return 'No comparisons required an AI observation in this run.'
+    default: return 'AI assistance is available for ambiguous name comparisons.'
+  }
+}
+
+function SourceEvidence({ source, registrationId }: { source: Source; registrationId: string }) {
+  return (
+    <li className="verification-source">
+      {source.documentId ? (
+        <a href={`#registrations/${registrationId}/documents/${source.documentId}/ocr`}>{source.name}</a>
+      ) : <strong>{source.name}</strong>}
+      <span className="verification-origin">{source.origin}</span>
+      {source.values.length ? (
+        <ul>
+          {source.values.map((value, index) => (
+            <li key={index} className="verification-value">
+              <span>{value.value}</span>
+              <small>
+                {value.calendar && `${calendarLabels[value.calendar]} · `}
+                {value.page !== undefined && `Page ${value.page} · `}
+                {value.pageConfidence === null ? 'No OCR confidence available' : `Page OCR confidence ${value.pageConfidence}%`}
+              </small>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="muted">No value available</p>}
+    </li>
+  )
+}
+
+export function VerificationFinding({ finding, registrationId, children }: {
+  finding: Finding
+  registrationId: string
+  children?: ReactNode
+}) {
+  return (
+    <li className="verification-finding" data-finding-status={finding.status}>
+      <div className="verification-item-heading">
+        <h3>{fieldLabels[finding.field]}</h3>
+        <StatusBadge value={finding.status} />
+      </div>
+      <p>{finding.reason}</p>
+      {finding.sources.length > 0 && (
+        <ul className="verification-evidence" aria-label="Source values">
+          {finding.sources.map((source) => (
+            <SourceEvidence key={source.documentId ?? 'registration'} source={source} registrationId={registrationId} />
+          ))}
+        </ul>
+      )}
+      {finding.status !== 'Match' && <p className="verification-action"><strong>Review action</strong> {finding.action}</p>}
+      {finding.ai && <p className="verification-advisory"><strong>AI observation</strong> {aiObservations[finding.ai]}</p>}
+      {children}
+    </li>
+  )
+}
+
+const publishedDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+
+export default function RegistrationVerification({ registrationId }: { registrationId: string }) {
+  const { user } = useAuth()
+  const path = `/registrations/${encodeURIComponent(registrationId)}/verification`
+  const heading = useRef<HTMLHeadingElement>(null)
+  const { query, reload } = useApiQuery<VerificationState>(path)
+  const [latest, setLatest] = useState<VerificationState>()
+  const [running, setRunning] = useState(false)
+  const [failure, setFailure] = useState('')
+  const [filter, setFilter] = useState('Discrepancies')
+  const state = latest ?? (query.status === 'ready' ? query.data : undefined)
+
+  useEffect(() => { heading.current?.focus() }, [])
+
+  async function run() {
+    if (running) return
+    setRunning(true)
+    setFailure('')
+    try {
+      const response = await api.post<VerificationState>(path, {}, { signal: AbortSignal.timeout(15_000) })
+      setLatest(response)
+    } catch (error) {
+      setFailure(documentError(error, 'Verification could not finish. Try again.'))
+    } finally {
+      setRunning(false)
+    }
+  }
+
+  const report = state?.report
+  const shown = report?.findings.filter((finding) => filter === 'All findings' || finding.status === filter
+    || (filter === 'Discrepancies' && (finding.status === 'Mismatch' || finding.status === 'Possible mismatch'))) ?? []
+
+  return (
+    <>
+      <a className="registration-back-link" href={`#registrations/${registrationId}`}>Back to registration</a>
+      <div className="page-heading registration-page-heading">
+        <div>
+          <h1 ref={heading} tabIndex={-1}>Cross-document verification</h1>
+          <p>Compare fields across sources. A match shows agreement between records.</p>
+        </div>
+        {state && state.status !== 'Approved' && user.role === 'Reviewer' && (
+          <Button variant="primary" onClick={() => void run()} busy={running}>
+            {running ? 'Comparing…' : 'Run verification'}
+          </Button>
+        )}
+      </div>
+      {query.status === 'loading' && !state && <LoadingState>Loading verification…</LoadingState>}
+      {query.status === 'error' && !state && (
+        <LoadError message={documentError(query.error, 'Could not load verification.')} onRetry={reload} />
+      )}
+      {state && (
+        <>
+          <div className="verification-meta">
+            <p>{state.documents.completed} of {state.documents.total} uploaded documents have completed extraction.</p>
+            <p>{showAiStatus(state)}</p>
+          </div>
+          {state.stale && <Alert tone="warning">Document information changed. Run verification again to update these findings.</Alert>}
+          {failure && <Alert>{failure}</Alert>}
+          <section className="panel verification-panel" aria-labelledby="verification-findings">
+            <div className="verification-panel-heading">
+              <div>
+                <h2 id="verification-findings">Verification findings</h2>
+                {report && <p className="muted" role="status">
+                  {shown.length} of {report.findings.length} findings · {publishedDate.format(new Date(report.checkedAt))}
+                </p>}
+              </div>
+              {report && (
+                <div className="verification-filter">
+                  <label htmlFor="verification-filter">Show</label>
+                  <select id="verification-filter" value={filter} onChange={(event) => setFilter(event.target.value)}>
+                    <option>Discrepancies</option>
+                    <option>All findings</option>
+                    {statuses.map((status) => (
+                      <option key={status} value={status}>{status}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+            {!report ? <EmptyState title="No verification findings yet" description="Run verification to compare information across documents." />
+              : shown.length ? (
+                <ul>{shown.map((finding, index) => <VerificationFinding key={index} finding={finding} registrationId={registrationId} />)}</ul>
+              ) : <EmptyState title={filter === 'Discrepancies' ? 'No discrepancies found' : 'No findings match this filter'}
+                action={filter !== 'All findings' && <Button onClick={() => setFilter('All findings')}>Show all findings</Button>} />}
+          </section>
+        </>
+      )}
+    </>
+  )
+}

@@ -1,4 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
+import { registerAuditIdentity } from '../auth/identity.js'
+import { authSchema } from './auth-schema.js'
+import { reviewSchema } from './review-schema.js'
 
 const migrations = [
   `CREATE TABLE registrations (
@@ -49,9 +52,21 @@ const migrations = [
   BEGIN
     INSERT INTO document_extractions(document_id) VALUES (NEW.id);
   END;`,
+  `CREATE TABLE registration_verifications (
+    registration_id TEXT PRIMARY KEY REFERENCES registrations(id) ON DELETE CASCADE,
+    input_fingerprint TEXT NOT NULL,
+    report_json TEXT NOT NULL
+  ) STRICT;
+  CREATE TRIGGER clear_verification_after_document_delete AFTER DELETE ON registration_documents
+  BEGIN
+    DELETE FROM registration_verifications WHERE registration_id = OLD.registration_id;
+  END;`,
+  reviewSchema,
+  authSchema,
 ]
 
 export function migrateDatabase(database: DatabaseSync) {
+  registerAuditIdentity(database)
   // Read the version after taking the write lock so concurrent startups cannot apply it twice.
   database.exec('BEGIN IMMEDIATE')
   try {

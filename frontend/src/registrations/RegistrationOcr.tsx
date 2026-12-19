@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Button, ButtonLink } from '../components/Button'
+import { Field } from '../components/Field'
+import { Alert, LoadingState, LoadError, StatusBadge } from '../components/Feedback'
 import { api } from '../lib/api'
 import { documentError } from './documentUploads'
 import './ocr.css'
@@ -26,6 +29,7 @@ interface Extraction {
   candidates: Partial<Record<Field, Candidate[]>>
   error: string | null
   reviewEnabled: boolean
+  readOnly: boolean
   review: Review | null
 }
 
@@ -61,13 +65,13 @@ function DocumentPreview({ url, mediaType, name }: { url: string; mediaType: str
     <section className="panel ocr-preview" aria-labelledby="ocr-preview-title">
       <div className="ocr-panel-heading">
         <h2 id="ocr-preview-title">Document preview</h2>
-        <a className="registration-back-link" href={url} target="_blank" rel="noopener noreferrer">Open original</a>
+        <ButtonLink href={url} target="_blank" rel="noopener noreferrer" aria-label="Open original document in a new tab">Open original</ButtonLink>
       </div>
       <div className="ocr-preview-frame">
-        {preview === 'error' ? <p role="alert">Could not load the preview. Try opening the original.</p>
+        {preview === 'error' ? <Alert>Could not display this preview. Use Open original to view the file in a new tab.</Alert>
           : !pdf ? <img src={url} alt={name} onError={() => setPreview('error')} />
             : preview ? <iframe title={`PDF preview of ${name}`} src={preview.url} />
-              : <p role="status">Loading preview…</p>}
+              : <LoadingState>Loading document preview…</LoadingState>}
       </div>
     </section>
   )
@@ -103,6 +107,8 @@ function CorrectionForm({
 }) {
   const [saving, setSaving] = useState(false)
   const [problem, setProblem] = useState('')
+  const firstField = useRef<HTMLInputElement>(null)
+  useEffect(() => { firstField.current?.focus() }, [])
   const dateCandidate = result.candidates.dateOfBirth
   const dateCalendar = result.review?.fields.dateCalendar
     ?? (dateCandidate?.length === 1 ? dateCandidate[0].calendar : undefined) ?? 'Unknown'
@@ -120,7 +126,6 @@ function CorrectionForm({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
-    const key = String(data.get('reviewerKey') ?? '').trim()
     const values = Object.fromEntries(fields.map(({ name }) => [name, String(data.get(name) ?? '')]))
     setProblem('')
     setSaving(true)
@@ -128,7 +133,7 @@ function CorrectionForm({
       const review = await api.put<Review>(`${path}/review`, {
         baseRevision: result.review?.revision ?? 0,
         fields: { ...values, dateCalendar: data.get('dateCalendar') },
-      }, { Authorization: `Bearer ${key}` })
+      })
       onSaved(review)
     } catch (error) {
       setProblem(documentError(error, 'Could not save corrections. Try again.'))
@@ -139,33 +144,30 @@ function CorrectionForm({
 
   return (
     <form className="ocr-correction-form" aria-label="Correct extracted fields" onSubmit={submit}>
-      {problem && <p className="documents-error" role="alert">{problem}</p>}
+      {problem && <Alert>{problem}</Alert>}
       <fieldset disabled={saving} className="ocr-edit-fields">
         {fields.map(({ name, label }) => (
           <div key={name} className="registration-field ocr-edit-field">
-            <label htmlFor={`ocr-${name}`}>{label}</label>
-            {name === 'guardianNames'
-              ? <textarea name={name} id={`ocr-${name}`} rows={2} maxLength={500} defaultValue={initialValue(name)} />
-              : <input name={name} id={`ocr-${name}`} maxLength={500} defaultValue={initialValue(name)} />}
+            <Field htmlFor={`ocr-${name}`} label={label}>
+              {name === 'guardianNames'
+                ? <textarea name={name} id={`ocr-${name}`} rows={2} maxLength={500} defaultValue={initialValue(name)} />
+                : <input name={name} id={`ocr-${name}`} ref={name === 'studentName' ? firstField : undefined}
+                    maxLength={500} defaultValue={initialValue(name)} />}
+            </Field>
             {name === 'dateOfBirth' && (
-              <>
-                <label htmlFor="ocr-calendar">Date calendar</label>
-                <select id="ocr-calendar" name="dateCalendar" defaultValue={dateCalendar}>
+              <Field htmlFor="ocr-calendar" label="Date calendar" hint="Select the calendar shown on the document.">
+                <select id="ocr-calendar" name="dateCalendar" defaultValue={dateCalendar} aria-describedby="ocr-calendar-hint">
                   {Object.entries(calendarNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                 </select>
-              </>
+              </Field>
             )}
           </div>
         ))}
-        <div className="registration-field ocr-edit-field">
-          <label htmlFor="ocr-reviewer-key">Reviewer access key</label>
-          <input id="ocr-reviewer-key" name="reviewerKey" type="password" autoComplete="off" required />
-        </div>
         <div className="ocr-actions">
-          <button className="refresh-button registration-button" type="button" onClick={onCancel}>Cancel</button>
-          <button className="registration-button registration-primary" type="submit">
+          <Button onClick={onCancel}>Cancel</Button>
+          <Button variant="primary" type="submit" busy={saving}>
             {saving ? 'Saving…' : 'Save corrections'}
-          </button>
+          </Button>
         </div>
       </fieldset>
     </form>
@@ -176,6 +178,7 @@ export default function RegistrationOcr({ registrationId, documentId }: { regist
   const documentPath = `/registrations/${encodeURIComponent(registrationId)}/documents/${encodeURIComponent(documentId)}`
   const ocrPath = `${documentPath}/ocr`
   const heading = useRef<HTMLHeadingElement>(null)
+  const correctFields = useRef<HTMLButtonElement>(null)
   const [result, setResult] = useState<Extraction>()
   const [requestCount, setRequestCount] = useState(0)
   const [loadError, setLoadError] = useState('')
@@ -220,45 +223,47 @@ export default function RegistrationOcr({ registrationId, documentId }: { regist
     }
   }
 
+  function closeCorrection() {
+    setEditing(false)
+    requestAnimationFrame(() => correctFields.current?.focus())
+  }
+
   return (
     <>
-      <a className="registration-back-link" href={`#registrations/${registrationId}`}>Back to registration</a>
+      <nav className="record-breadcrumb" aria-label="Breadcrumb">
+        <a href={`#registrations/${registrationId}`}>Student record</a><span aria-hidden="true">/</span>
+        <span aria-current="page">Document extraction</span>
+      </nav>
       <div className="page-heading registration-page-heading">
         <div>
-          <h1 tabIndex={-1} ref={heading}>Review extracted text</h1>
+          <h1 tabIndex={-1} ref={heading}>Document extraction</h1>
           {result && <p className="ocr-filename">{result.originalName}</p>}
         </div>
       </div>
-      {loadError && (
-        <div className="panel ocr-load-error">
-          <p role="alert">{loadError}</p>
-          <button className="refresh-button registration-button" onClick={() => {
+      {loadError && <LoadError message={loadError} onRetry={() => {
             setLoadError('')
             setRequestCount((current) => current + 1)
-          }}>Reload extraction</button>
-        </div>
-      )}
-      {!result && !loadError && <p role="status" className="muted">Loading extraction…</p>}
+          }} />}
+      {!result && !loadError && <LoadingState>Loading extraction results…</LoadingState>}
       {result && (
         <div className="ocr-layout">
           <DocumentPreview url={`/api${documentPath}/preview`} mediaType={result.mediaType} name={result.originalName} />
           <section className="panel ocr-result" aria-labelledby="ocr-result-title">
             <div className="ocr-panel-heading">
-              <h2 id="ocr-result-title">Text extraction</h2>
-              <span className="registration-status" data-status={result.status} role="status">{result.status}</span>
+              <h2 id="ocr-result-title">Extracted fields</h2>
+              <StatusBadge value={result.status} announce />
             </div>
             {result.status === 'Pending' && <p className="muted">This document is queued for extraction.</p>}
-            {result.status === 'Processing' && <p className="muted">Reading the document with local OCR.</p>}
+            {result.status === 'Processing' && <LoadingState>Reading document text…</LoadingState>}
             {result.status === 'Failed' && (
               <div className="ocr-load-error">
-                <p className="documents-error" role="alert">{actionError || result.error || 'Extraction failed.'}</p>
-                <button className="refresh-button registration-button" disabled={retrying} onClick={() => void retry()}>Retry extraction</button>
+                <Alert>{actionError || result.error || 'Could not read this file. Check the original, then retry extraction.'}</Alert>
+                {!result.readOnly && <Button onClick={() => void retry()} busy={retrying}>Retry extraction</Button>}
               </div>
             )}
             {result.status === 'Completed' && (
               <>
-                <p className="muted">Compare candidates with the source document before recording corrections.</p>
-                <h3>Extracted candidates</h3>
+                <p className="muted">Compare these values with the document before saving corrections.</p>
                 <CandidateFields candidates={result.candidates} />
                 <details className="ocr-original">
                   <summary>Original extracted text</summary>
@@ -275,17 +280,19 @@ export default function RegistrationOcr({ registrationId, documentId }: { regist
                   <div className="ocr-panel-heading">
                     <h3>Reviewer corrections</h3>
                     {result.reviewEnabled && !editing && (
-                      <button className="refresh-button registration-button" onClick={() => { setSaved(false); setEditing(true) }}>
+                      <Button ref={correctFields} onClick={() => { setSaved(false); setEditing(true) }}>
                         Correct fields
-                      </button>
+                      </Button>
                     )}
                   </div>
-                  {saved && <p className="registration-success" role="status">Corrections saved.</p>}
-                  {!result.reviewEnabled && <p className="muted">Reviewer access is not configured.</p>}
+                  {saved && <Alert tone="success">Corrections saved.</Alert>}
+                  {!result.reviewEnabled && <p className="muted">
+                    {result.readOnly ? 'Extracted fields are read-only after approval.' : 'Reviewers can record corrections.'}
+                  </p>}
                   {editing ? (
-                    <CorrectionForm result={result} path={ocrPath} onCancel={() => setEditing(false)} onSaved={(review) => {
+                    <CorrectionForm result={result} path={ocrPath} onCancel={closeCorrection} onSaved={(review) => {
                       setResult({ ...result, review })
-                      setEditing(false)
+                      closeCorrection()
                       setSaved(true)
                     }} />
                   ) : result.review ? (

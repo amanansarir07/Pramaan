@@ -13,8 +13,14 @@ export type FieldErrors = Partial<RegistrationInput>
 
 export interface Registration extends RegistrationInput {
   id: string
-  status: 'Draft'
+  status: RegistrationStatus
 }
+
+export const registrationStatuses = [
+  'Draft', 'Documents uploaded', 'Verification pending', 'Under review', 'Corrections required', 'Approved',
+] as const
+
+export type RegistrationStatus = (typeof registrationStatuses)[number]
 
 export function validateRegistration(input: RegistrationInput): FieldErrors {
   const errors: FieldErrors = {}

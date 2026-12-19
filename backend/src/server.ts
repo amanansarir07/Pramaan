@@ -1,11 +1,15 @@
 import dotenv from 'dotenv'
 import { createApp } from './app.js'
+import { sessionConfiguration } from './auth/session.js'
 import { openDatabase } from './database/database.js'
 import { loadDocumentCategories } from './documents/categories.js'
 import { SqliteDocumentRepository } from './documents/repository.js'
 import { OcrRepository } from './ocr/repository.js'
 import { startOcrService } from './ocr/service.js'
 import { SqliteRegistrationRepository } from './registrations/sqlite-repository.js'
+import { ReviewService } from './review/service.js'
+import { createVerificationAi } from './verification/ai.js'
+import { VerificationRepository } from './verification/repository.js'
 
 dotenv.config({ quiet: true })
 
@@ -19,19 +23,17 @@ if (!/^\d+$/.test(portValue) || !Number.isInteger(port) || port < 1 || port > 65
 
 function startServer() {
   const categories = loadDocumentCategories()
-  const reviewerKey = process.env.OCR_REVIEWER_KEY?.trim() || undefined
-  if (reviewerKey && (reviewerKey.length < 24 || /\s/u.test(reviewerKey))) {
-    throw new Error('OCR_REVIEWER_KEY must contain at least 24 characters and no whitespace.')
-  }
+  const auth = sessionConfiguration()
   const { database } = openDatabase()
   try {
     const ocr = new OcrRepository(database)
+    const verification = new VerificationRepository(database)
     const app = createApp(new SqliteRegistrationRepository(database), new SqliteDocumentRepository(database),
-      categories, ocr, reviewerKey)
+      categories, ocr, database, auth, verification, new ReviewService(database, verification), createVerificationAi())
     const server = app.listen(port, '127.0.0.1', (error) => {
       if (error) {
         database.close()
-        console.error(`Failed to start Pramaan backend on port ${port}:`, error.message)
+        console.error(`Failed to listen on port ${port}.`)
         process.exitCode = 1
         return
       }
@@ -54,7 +56,7 @@ function startServer() {
 
 try {
   startServer()
-} catch (error) {
-  console.error('Failed to start Pramaan backend:', error)
+} catch {
+  console.error('Failed to start Pramaan backend. Check the local database and authentication configuration.')
   process.exitCode = 1
 }

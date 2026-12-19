@@ -1,59 +1,26 @@
-import {
-  CheckCircle2,
-  LoaderCircle,
-  RefreshCw,
-  WifiOff,
-} from 'lucide-react'
-import { useHealth } from '../hooks/useHealth'
+﻿import { useHealth } from '../hooks/useHealth'
+import { Button } from './Button'
+import { LoadingState, StatusBadge } from './Feedback'
 
 export default function ConnectionStatus() {
   const health = useHealth()
-
-  const connected = health.status === 'connected'
   const checking = health.status === 'checking'
+  const connected = health.status === 'connected'
 
   return (
-    <section className="panel" id="connection">
+    <section className="panel" id="connection" aria-labelledby="connection-title">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <h2>Backend connection</h2>
-
-        <button
-          className="refresh-button"
-          onClick={() => void health.check()}
-          disabled={checking}
-        >
-          <RefreshCw size={15} className={checking ? 'animate-spin' : ''} />
-          Refresh
-        </button>
+        <h2 id="connection-title">Service connection</h2>
+        <Button onClick={() => void health.check()} disabled={checking}>Check again</Button>
       </div>
-
-      <div className={`connection-state ${health.status}`} role="status">
-        {checking ? (
-          <LoaderCircle className="animate-spin" size={21} />
-        ) : connected ? (
-          <CheckCircle2 size={21} />
-        ) : (
-          <WifiOff size={21} />
-        )}
-
-        <div>
-          <strong>
-            {checking ? 'Checking' : connected ? 'Connected' : 'Disconnected'}
-          </strong>
-          <p>{health.message}</p>
+      {checking ? <LoadingState>Checking the connection…</LoadingState> : (
+        <div className="connection-state" role="status">
+          <StatusBadge value={connected ? 'Connected' : 'Disconnected'} />
+          {connected
+            ? <span className="muted">Last checked at {health.checkedAt?.toLocaleTimeString()}</span>
+            : <p>Check your connection and try again. Contact your administrator if the service remains unavailable.</p>}
         </div>
-      </div>
-
-      <dl className="connection-details">
-        <div>
-          <dt>Health endpoint</dt>
-          <dd><code>GET /api/health</code></dd>
-        </div>
-        <div>
-          <dt>Last checked</dt>
-          <dd>{health.checkedAt?.toLocaleTimeString() ?? 'Pending'}</dd>
-        </div>
-      </dl>
+      )}
     </section>
   )
 }

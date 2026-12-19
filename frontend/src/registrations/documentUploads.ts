@@ -1,4 +1,4 @@
-import { ApiError } from '../lib/api'
+import { ApiError, getCsrfToken, notifySessionExpired, requestMessage } from '../lib/api'
 
 export interface RegistrationDocument {
   id: string
@@ -14,14 +14,7 @@ export interface DocumentCollection {
   documents: RegistrationDocument[]
 }
 
-export function documentError(error: unknown, fallback: string) {
-  if (error instanceof ApiError && error.status && error.status !== 500
-    && error.body && typeof error.body === 'object' && 'error' in error.body
-    && typeof error.body.error === 'string') {
-    return error.body.error
-  }
-  return fallback
-}
+export const documentError = requestMessage
 
 export function uploadDocument(
   path: string,
@@ -39,6 +32,8 @@ export function uploadDocument(
     const request = new XMLHttpRequest()
     request.open('POST', `/api${path}`)
     request.responseType = 'json'
+    const token = getCsrfToken()
+    if (token) request.setRequestHeader('X-CSRF-Token', token)
     request.timeout = 120_000
 
     const abort = () => request.abort()
@@ -48,6 +43,7 @@ export function uploadDocument(
       if (event.lengthComputable) onProgress(Math.floor(100 * event.loaded / event.total))
     })
     request.addEventListener('load', () => {
+      if (request.status === 401) notifySessionExpired()
       if (request.status === 201) resolve()
       else reject(new ApiError('Upload failed.', request.status, request.response))
     })

@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { Router, type RequestHandler } from 'express'
 import multer from 'multer'
+import { permit } from '../auth/access.js'
 import type { RegistrationRepository } from '../registrations/repository.js'
+import type { ReviewService } from '../review/service.js'
 import type { DocumentCategory } from './categories.js'
 import type { RegistrationDocument, SqliteDocumentRepository } from './repository.js'
 
@@ -29,6 +31,7 @@ export function createDocumentsRouter(
   registrations: RegistrationRepository,
   documents: SqliteDocumentRepository,
   categories: readonly DocumentCategory[],
+  review: ReviewService,
 ) {
   const router = Router()
   const collection = '/:registrationId/documents'
@@ -48,6 +51,7 @@ export function createDocumentsRouter(
   })
 
   const receiveUpload: RequestHandler<{ registrationId: string }> = (request, response, next) => {
+    review.assertMutable(request.params.registrationId)
     if (!request.is('multipart/form-data')) {
       response.status(415).json({ error: 'Upload a file using multipart form data.' })
       return
@@ -69,7 +73,7 @@ export function createDocumentsRouter(
     })
   }
 
-  router.post(collection, receiveUpload, (request, response) => {
+  router.post(collection, permit('Registration Officer'), receiveUpload, (request, response) => {
     const category = categories.find(({ id }) => id === request.body?.categoryId)
     if (!category) {
       response.status(400).json({ error: 'Choose a valid document category.' })
@@ -131,7 +135,7 @@ export function createDocumentsRouter(
     }).end(document.content)
   })
 
-  router.delete(`${collection}/:documentId`, (request, response) => {
+  router.delete(`${collection}/:documentId`, permit('Registration Officer'), (request, response) => {
     const { registrationId, documentId } = request.params
     if (!documents.delete(registrationId, documentId)) {
       response.status(404).json({ error: 'Document not found.' })

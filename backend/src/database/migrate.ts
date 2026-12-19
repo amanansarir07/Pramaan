@@ -4,10 +4,10 @@ import { openDatabase } from './database.js'
 dotenv.config({ quiet: true })
 
 try {
-  const { database, path } = openDatabase()
+  const { database } = openDatabase()
   database.close()
-  console.log(`SQLite schema is up to date at ${path}`)
-} catch (error) {
-  console.error(error)
+  console.log('The SQLite schema is up to date.')
+} catch {
+  console.error('Could not migrate the local SQLite database.')
   process.exitCode = 1
 }

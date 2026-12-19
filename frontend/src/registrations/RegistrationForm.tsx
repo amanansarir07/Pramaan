@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Button } from '../components/Button'
+import Dialog from '../components/Dialog'
+import { Field } from '../components/Field'
+import { Alert } from '../components/Feedback'
 import { api } from '../lib/api'
+import { documentError } from './documentUploads'
 import {
   getServerFieldErrors,
   registrationFields,
@@ -10,11 +15,12 @@ import {
 } from './registrations'
 
 interface RegistrationFormProps {
-  onCreated: (registration: Registration) => void
+  onSaved: (registration: Registration) => void
   onCancel: () => void
+  registration?: Registration
 }
 
-export default function RegistrationForm({ onCreated, onCancel }: RegistrationFormProps) {
+export default function RegistrationForm({ onSaved, onCancel, registration }: RegistrationFormProps) {
   const formRef = useRef<HTMLFormElement>(null)
   const submitting = useRef(false)
   const [saving, setSaving] = useState(false)
@@ -60,12 +66,14 @@ export default function RegistrationForm({ onCreated, onCancel }: RegistrationFo
     submitting.current = true
     setSaving(true)
     try {
-      onCreated(await api.post<Registration>('/registrations', input))
+      const saved = registration ? await api.put<Registration>(`/registrations/${encodeURIComponent(registration.id)}`, input)
+        : await api.post<Registration>('/registrations', input)
+      onSaved(saved)
     } catch (error) {
       const serverErrors = getServerFieldErrors(error)
       showErrors(serverErrors, Object.keys(serverErrors).length > 0
         ? 'Check the highlighted fields.'
-        : 'Could not confirm the save. Check the registration list before trying again.')
+        : documentError(error, 'Could not confirm the save. Refresh the registration before trying again.'))
     } finally {
       submitting.current = false
       setSaving(false)
@@ -73,41 +81,37 @@ export default function RegistrationForm({ onCreated, onCancel }: RegistrationFo
   }
 
   return (
-    <section className="panel registration-panel" id="new-registration" aria-labelledby="registration-form-title">
-      <div className="registration-panel-heading">
-        <h2 id="registration-form-title">New Registration</h2>
-        <p className="muted">All fields are required. The registration will be saved as a draft.</p>
-      </div>
-      <form ref={formRef} onSubmit={submit} noValidate aria-busy={saving}>
-        {message && <p className="registration-form-error" role="alert">{message}</p>}
+    <Dialog title={registration ? 'Edit student information' : 'New registration'}
+      description={registration ? 'All fields are required.' : 'All fields are required. This registration will be saved as a draft.'}
+      onDismiss={onCancel} busy={saving}>
+      <form ref={formRef} className="registration-dialog-form" onSubmit={submit} noValidate aria-busy={saving}>
+        {message && <Alert>{message}</Alert>}
         <fieldset className="registration-fields" disabled={saving}>
           {registrationFields.map(({ name, label, maxLength, hint }) => {
             const describedBy = [hint && `${name}-hint`, errors[name] && `${name}-error`]
               .filter(Boolean).join(' ') || undefined
             return (
-              <div className="registration-field" key={name}>
-                <label htmlFor={name}>{label}</label>
+              <Field htmlFor={name} label={label} hint={hint || undefined} error={errors[name]} key={name}>
                 <input
                   id={name}
                   name={name}
+                  defaultValue={registration?.[name]}
                   required
                   maxLength={maxLength}
                   aria-invalid={errors[name] ? true : undefined}
                   aria-describedby={describedBy}
                 />
-                {hint && <p id={`${name}-hint`} className="registration-hint">{hint}</p>}
-                {errors[name] && <p id={`${name}-error`} className="registration-input-error">{errors[name]}</p>}
-              </div>
+              </Field>
             )
           })}
         </fieldset>
-        <div className="registration-form-actions">
-          <button className="refresh-button registration-button" type="button" onClick={onCancel} disabled={saving}>Cancel</button>
-          <button className="registration-button registration-primary" disabled={saving}>
-            {saving ? 'Saving draft…' : 'Save draft'}
-          </button>
+        <div className="ui-dialog-actions">
+          <Button onClick={onCancel} disabled={saving}>Cancel</Button>
+          <Button variant="primary" type="submit" busy={saving}>
+            {saving ? 'Saving…' : registration ? 'Save changes' : 'Save draft'}
+          </Button>
         </div>
       </form>
-    </section>
+    </Dialog>
   )
 }
