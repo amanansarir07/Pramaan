@@ -1,0 +1,195 @@
+.ocr-filename,
+.ocr-fields dd {
+  overflow-wrap: anywhere;
+}
+
+.ocr-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.ocr-preview,
+.ocr-result {
+  min-width: 0;
+  padding: 20px;
+}
+
+.ocr-panel-heading,
+.ocr-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.ocr-panel-heading {
+  margin-bottom: 10px;
+}
+
+.ocr-panel-heading a {
+  margin: 0;
+}
+
+.ocr-preview-frame {
+  display: grid;
+  min-height: 340px;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid #e0e5e1;
+  border-radius: 6px;
+  background: #f7f6f2;
+}
+
+.ocr-preview img {
+  width: 100%;
+  max-height: 650px;
+  object-fit: contain;
+}
+
+.ocr-preview iframe {
+  width: 100%;
+  min-height: 540px;
+  border: 0;
+}
+
+.ocr-preview-frame p {
+  padding: 16px;
+  color: #5f6c72;
+  font-size: 14px;
+}
+
+.ocr-result h3 {
+  margin-top: 16px;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.ocr-result [data-status="Failed"] {
+  background: #fcf0ed;
+  color: #952e24;
+}
+
+.ocr-result [data-status="Pending"],
+.ocr-result [data-status="Processing"] {
+  background: #f0f3f5;
+  color: #516575;
+}
+
+.ocr-fields > div {
+  padding: 7px 0;
+  border-bottom: 1px solid #e3e6e3;
+}
+
+.ocr-fields dt {
+  margin-bottom: 3px;
+  color: #465963;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ocr-fields dd {
+  font-size: 14px;
+  white-space: pre-line;
+}
+
+.ocr-candidate,
+.ocr-fields small {
+  display: block;
+}
+
+.ocr-candidate + .ocr-candidate {
+  margin-top: 6px;
+}
+
+.ocr-fields small,
+.ocr-page-sources {
+  color: #5f6c72;
+  font-size: 12px;
+}
+
+.ocr-original,
+.ocr-review {
+  margin-top: 16px;
+}
+
+.ocr-original summary {
+  cursor: pointer;
+  color: #166d65;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ocr-original summary:focus-visible,
+.ocr-edit-field :is(select, textarea):focus-visible {
+  outline: 2px solid #16776e;
+  outline-offset: 2px;
+}
+
+.ocr-page-sources {
+  margin: 8px 0;
+}
+
+.ocr-original pre {
+  max-height: 320px;
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid #e0e5e1;
+  border-radius: 6px;
+  background: #fcfbf8;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+
+.ocr-review {
+  padding-top: 13px;
+  border-top: 1px solid #e3e6e3;
+}
+
+.ocr-review h3 {
+  margin: 0;
+}
+
+.ocr-edit-fields {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ocr-edit-field :is(select, textarea) {
+  width: 100%;
+  padding: 8px 11px;
+  border: 1px solid #a6b3af;
+  border-radius: 6px;
+  background: #fff;
+  font-size: 16px;
+}
+
+.ocr-edit-field select {
+  min-height: 44px;
+}
+
+.ocr-edit-field input + label {
+  margin-top: 8px;
+}
+
+.ocr-actions {
+  justify-content: flex-end;
+}
+
+.ocr-load-error > button {
+  margin-top: 10px;
+}
+
+@media (max-width: 820px) {
+  .ocr-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ocr-preview-frame {
+    min-height: 0;
+  }
+}
