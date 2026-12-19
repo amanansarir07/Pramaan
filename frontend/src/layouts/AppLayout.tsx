@@ -14,7 +14,7 @@ export default function AppLayout({
   activePage,
   children,
 }: {
-  activePage: (typeof links)[number]['id']
+  activePage: (typeof links)[number]['id'] | null
   children: ReactNode
 }) {
   const { user, logout } = useAuth()
@@ -54,7 +54,7 @@ export default function AppLayout({
               aria-current={activePage === id ? 'page' : undefined}
               href={`#${id}`}
             >
-              {label}
+              {id === 'overview' && user.role === 'Administrator' ? 'Administration' : label}
             </a>
           ))}
         </nav>

@@ -81,3 +81,16 @@ test('optional provider advice never promotes a deterministic finding to Match',
     async compare() { throw new Error('Synthetic provider failure') },
   }), 'Failed')
 })
+
+test('matching sources do not hide a missing value on another document', () => {
+  const empty = { name: 'Synthetic incomplete scan', origin: 'Extracted document', values: [] }
+  const findings = verify({
+    studentName: [source('Mira Sample'), source('Mira Sample'), empty],
+    dateOfBirth: [], guardianNames: [], schoolName: [], referenceNumber: [],
+  })
+  assert.equal(findings[0].status, 'Match')
+  const gap = findings.at(-1)
+  assert.equal(gap.field, 'studentName')
+  assert.equal(gap.status, 'Insufficient information')
+  assert.deepEqual(gap.sources, [empty])
+})

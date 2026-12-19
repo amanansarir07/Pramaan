@@ -4,6 +4,8 @@ import { Button, ButtonLink } from '../components/Button'
 import { Alert, LoadingState, LoadError } from '../components/Feedback'
 import { ApiError } from '../lib/api'
 import { useApiQuery } from '../lib/useApiQuery'
+import ImportStudents from './ImportStudents'
+import StudentInvitations from './StudentInvitations'
 import RegistrationReview from './RegistrationReview'
 import RegistrationResults from './RegistrationResults'
 import RegistrationForm from './RegistrationForm'
@@ -15,6 +17,8 @@ import './dashboard.css'
 export function StudentRegistrations({ search }: { search: string }) {
   const { user } = useAuth()
   const filters = readRegistrationFilters(search)
+  const [importOpen, setImportOpen] = useState(false)
+  const [imported, setImported] = useState(0)
   const [formOpen, setFormOpen] = useState(false)
   const [created, setCreated] = useState<Registration>()
   const [refresh, setRefresh] = useState(0)
@@ -39,8 +43,13 @@ export function StudentRegistrations({ search }: { search: string }) {
   return (
     <>
       <div className="page-heading registration-page-heading">
-        <h1 ref={heading} tabIndex={-1} id="registration-list-title">Student registrations</h1>
-        {user.role === 'Registration Officer' && <Button
+        <div><h1 ref={heading} tabIndex={-1} id="registration-list-title">Student registrations</h1>
+          <a href="#submission">Final submission check</a>
+        </div>
+        {user.role === 'Registration Officer' && <div className="registration-actions">
+          <ButtonLink href="#document-inbox">Document queue</ButtonLink>
+          <Button aria-haspopup="dialog" onClick={() => { setImported(0); setCreated(undefined); setImportOpen(true) }}>Import Excel</Button>
+          <Button
           ref={newButton}
           variant="primary"
           aria-haspopup="dialog"
@@ -50,12 +59,19 @@ export function StudentRegistrations({ search }: { search: string }) {
               return
             }
             setCreated(undefined)
+            setImported(0)
             setFormOpen(true)
           }}
         >
           New Registration
-        </Button>}
+        </Button></div>}
       </div>
+      {importOpen && <ImportStudents close={() => setImportOpen(false)} saved={count => {
+        setImported(count)
+        setImportOpen(false)
+        setRefresh(value => value + 1)
+      }} />}
+      {imported > 0 && <Alert tone="success">Imported {imported} draft {imported === 1 ? 'registration' : 'registrations'}. <a href="#registrations">View all registrations</a></Alert>}
 
       {formOpen && (
         <RegistrationForm
@@ -81,7 +97,7 @@ export function StudentRegistrations({ search }: { search: string }) {
             <label htmlFor="registration-search">Search registrations</label>
             <div>
               <input key={filters.q} id="registration-search" type="search" name="q" defaultValue={filters.q}
-                placeholder="Student, school, or registration ID" maxLength={160} />
+                placeholder="Name, school, student or registration ID" maxLength={160} />
               <Button type="submit">Search</Button>
             </div>
           </form>
@@ -120,17 +136,20 @@ export function RegistrationDetails({ id, search }: { id: string; search?: strin
   const { query, reload } = useApiQuery<Registration>(`/registrations/${encodeURIComponent(id)}`)
   const heading = useRef<HTMLHeadingElement>(null)
   const [editing, setEditing] = useState(false)
+  const [reviewRevision, setReviewRevision] = useState(0)
   const [workflowStatus, setWorkflowStatus] = useState<RegistrationStatus>()
   const status = workflowStatus ?? (query.status === 'ready' ? query.data.status : undefined)
   const params = new URLSearchParams(search)
+  const directlyOpenStudent = params.get('section') === 'student'
   const directlyOpenReview = params.get('section') === 'review'
   const back = readRegistrationFilters(params.get('from') ?? '')
   const canEdit = user.role === 'Registration Officer'
     && (status === 'Draft' || status === 'Documents uploaded' || status === 'Corrections required')
 
   useEffect(() => {
-    if (!directlyOpenReview) heading.current?.focus()
-  }, [directlyOpenReview])
+    if (directlyOpenStudent && query.status === 'ready') document.getElementById('student-invitations')?.focus()
+    else if (!directlyOpenReview && !directlyOpenStudent) heading.current?.focus()
+  }, [directlyOpenReview, directlyOpenStudent, query.status])
 
   return (
     <>
@@ -147,7 +166,7 @@ export function RegistrationDetails({ id, search }: { id: string; search?: strin
       </div>
       {workflowStatus && <nav className="record-sections" aria-label="Student record sections">
         {[
-          ['student-information', 'Student information'], ['review-summary', 'Summary'], ['supporting-documents', 'Documents'],
+          ['student-information', 'Student information'], ['student-invitations', 'Student confirmation'], ['review-summary', 'Summary'], ['supporting-documents', 'Documents'],
           ['review-extracted', 'Extracted fields'], ['review-findings', 'Findings'], ['review-history', 'History'],
         ].map(([target, label]) => (
           <a key={target} href={`#${target}`} onClick={(event) => {
@@ -176,12 +195,16 @@ export function RegistrationDetails({ id, search }: { id: string; search?: strin
               {canEdit && <Button aria-haspopup="dialog" onClick={() => setEditing(true)}>Edit information</Button>}
             </div>
             <dl className="registration-detail-fields record-data">
-              {registrationFields.filter(({ name }) => name !== 'studentFullName').map(({ name, label }) => (
+              {registrationFields.filter(({ name }) => name !== 'studentFullName' && query.data[name]).map(({ name, label }) => (
                 <div key={name}>
                   <dt>{label}</dt>
                   <dd>{query.data[name]}</dd>
                 </div>
               ))}
+              {query.data.importSource && <div>
+                <dt>Excel source</dt>
+                <dd>{query.data.importSource.sheet}, row {query.data.importSource.row}<br />Batch {query.data.importSource.batchId}</dd>
+              </div>}
               <div className="registration-detail-id">
                 <dt>Registration ID</dt>
                 <dd>{query.data.id}</dd>
@@ -191,7 +214,10 @@ export function RegistrationDetails({ id, search }: { id: string; search?: strin
         )}
       </section>
       {query.status === 'ready' && (
-        <RegistrationReview registrationId={query.data.id} onStatusChange={setWorkflowStatus} focusSummary={directlyOpenReview} />
+        <>
+          <StudentInvitations key={query.data.id} id={query.data.id} canInvite={user.role === 'Registration Officer' && (workflowStatus ?? query.data.status) !== 'Approved'} phoneAvailable={!!query.data.phone} reviewed={() => { reload(); setReviewRevision(value => value + 1) }} />
+          <RegistrationReview key={reviewRevision} registrationId={query.data.id} onStatusChange={setWorkflowStatus} focusSummary={directlyOpenReview} />
+        </>
       )}
     </>
   )

@@ -14,6 +14,8 @@
     "db:migrate": "tsx src/database/migrate.ts",
     "auth:seed-demo": "tsx src/auth/seed.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test --test-concurrency=1 test/*.test.cjs",
+    "test:intelligence": "npm run build && node --test test/intelligence.test.cjs",
     "test:verification": "npm run build && node --test test/verification.test.cjs",
     "test:review": "npm run build && node --test test/review.test.cjs",
     "test:auth": "npm run build && node --test test/auth.test.cjs",
@@ -29,19 +31,29 @@
     "@tesseract.js-data/nep": "^1.0.0",
     "ad-bs-converter": "0.6.0",
     "dotenv": "^18.0.10",
+    "exceljs": "^4.4.0",
     "express": "^5.3.0",
     "express-session": "^1.19.0",
     "image-size": "^2.4.0",
     "multer": "^2.5.0",
     "pdfjs-dist": "^6.5.438",
-    "tesseract.js": "^7.0.0"
+    "tesseract.js": "^7.0.0",
+    "yauzl": "^3.4.0"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
     "@types/express-session": "^1.19.0",
     "@types/multer": "^2.3.0",
     "@types/node": "^22.20.8",
+    "@types/yauzl": "^3.4.0",
     "tsx": "~4.20.6",
     "typescript": "~6.0.3"
+  },
+  "overrides": {
+    "exceljs": {
+      "unzipper": "0.12.5",
+      "uuid": "11.1.1"
+    },
+    "glob": "14.0.6"
   }
 }

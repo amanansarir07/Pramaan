@@ -85,6 +85,9 @@ async function request<T>(
 }
 
 export const api = {
+  upload: <T>(path: string, body: FormData) =>
+    request<T>(path, { method: 'POST', body, signal: AbortSignal.timeout(30000) }),
+
   get: <T>(path: string, options?: RequestInit) =>
     request<T>(path, { ...options, method: 'GET' }),
 

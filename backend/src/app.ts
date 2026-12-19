@@ -1,3 +1,8 @@
+import { submissionRouter } from './registrations/submissions.js'
+import { followUpRouter } from './registrations/follow-up-router.js'
+import { studentReviewRouters } from './registrations/student-review.js'
+import { StudentConflict } from './registrations/sqlite-repository.js'
+import { importRouter } from './registrations/imports.js'
 import express, { type ErrorRequestHandler } from 'express'
 import type { DatabaseSync } from 'node:sqlite'
 import { authenticate, csrfProtection, permit } from './auth/access.js'
@@ -6,6 +11,7 @@ import { PasswordBusy } from './auth/passwords.js'
 import { AuthRepository } from './auth/repository.js'
 import { createAuthRouter } from './auth/router.js'
 import { createSession, type sessionConfiguration } from './auth/session.js'
+import { documentInboxRouter } from './documents/inbox.js'
 import type { DocumentCategory } from './documents/categories.js'
 import type { SqliteDocumentRepository } from './documents/repository.js'
 import { createDocumentsRouter } from './documents/router.js'
@@ -26,7 +32,7 @@ const handleError: ErrorRequestHandler = (error: unknown, _request, response, ne
     next(error)
     return
   }
-  if (error instanceof ReviewConflict || (error instanceof Error && error.message === approvedMessage)) {
+  if (error instanceof StudentConflict || error instanceof ReviewConflict || (error instanceof Error && error.message === approvedMessage)) {
     response.status(409).json({ error: error.message })
     return
   }
@@ -74,6 +80,8 @@ export function createApp(
     response.json({ status: 'ok' })
   })
 
+  const studentReview = studentReviewRouters(database, repository, verification, authConfig.origin)
+  app.use('/api/student-review', studentReview.student)
   const users = new AuthRepository(database)
   const sessions = createSession(database, authConfig)
   const csrf = csrfProtection(authConfig.origin)
@@ -82,6 +90,11 @@ export function createApp(
   app.use('/api/users', authenticate(users), permit('Administrator'), csrf, createAdminRouter(users))
   const records = express.Router()
   records.use(authenticate(users), permit('Registration Officer', 'Reviewer'), csrf)
+  records.use('/submissions', submissionRouter(database))
+  records.use(followUpRouter(database))
+  records.use(studentReview.staff)
+  records.use('/document-inbox', permit('Registration Officer'), documentInboxRouter(database, categories))
+  records.use('/imports', permit('Registration Officer'), importRouter(database))
   records.use(createReviewRouter(repository, review))
   records.use(createOcrRouter(ocr, review))
   records.use(createVerificationRouter(repository, verification, review, ai))

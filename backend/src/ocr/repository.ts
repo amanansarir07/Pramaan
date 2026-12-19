@@ -7,6 +7,7 @@ export interface PageExtraction {
   source: 'Embedded PDF text' | 'OCR'
   confidence: number | null
   text: string
+  embeddedText?: string
 }
 
 interface ExtractionRow {
@@ -20,6 +21,7 @@ interface ExtractionRow {
 }
 
 export class OcrRepository {
+  private readonly claimInbox
   private readonly claimJob
   private readonly input
   private readonly finishJob
@@ -29,7 +31,7 @@ export class OcrRepository {
   private readonly readReview
   private readonly saveReview
 
-  constructor(database: DatabaseSync) {
+  constructor(private readonly database: DatabaseSync) {
     this.claimJob = database.prepare(`
       UPDATE document_extractions
       SET status = 'Processing', attempt_id = ?, lease_until = ?, error = NULL
@@ -40,7 +42,13 @@ export class OcrRepository {
       )
       RETURNING document_id AS documentId
     `)
-    this.input = database.prepare('SELECT media_type AS mediaType, content FROM registration_documents WHERE id = ?')
+    this.claimInbox = database.prepare(`
+      UPDATE document_inbox SET status = 'Processing', attempt_id = ?, lease_until = ?, error = NULL
+      WHERE id = (SELECT id FROM document_inbox WHERE status = 'Pending' OR (status = 'Processing' AND lease_until < ?)
+        ORDER BY uploaded_at LIMIT 1)
+      RETURNING id AS documentId
+    `)
+    this.input = database.prepare('SELECT media_type AS mediaType, content FROM registration_documents WHERE id = ? UNION ALL SELECT media_type, content FROM document_inbox WHERE id = ?')
     this.finishJob = database.prepare(`
       UPDATE document_extractions SET status = 'Completed', original_text = ?, pages_json = ?, candidates_json = ?,
         lease_until = NULL, attempt_id = NULL WHERE document_id = ? AND attempt_id = ?
@@ -75,22 +83,30 @@ export class OcrRepository {
   claim() {
     const attemptId = randomUUID()
     const now = Date.now()
-    const row = this.claimJob.get(attemptId, now + 180_000, now)
+    const args = [attemptId, now + 180_000, now] as const
+    const row = this.claimJob.get(...args) ?? this.claimInbox.get(...args)
     return typeof row?.documentId === 'string' ? { documentId: row.documentId, attemptId } : undefined
   }
 
   readInput(documentId: string) {
-    return this.input.get(documentId) as { mediaType: string; content: Uint8Array } | undefined
+    return this.input.get(documentId, documentId) as { mediaType: string; content: Uint8Array } | undefined
   }
 
   complete(documentId: string, attemptId: string, pages: PageExtraction[], candidates: Candidates) {
-    const originalText = pages.map(({ text }) => text).join('\n\n')
-    const pageMetadata = pages.map(({ page, source, confidence }) => ({ page, source, confidence }))
-    this.finishJob.run(originalText, JSON.stringify(pageMetadata), JSON.stringify(candidates), documentId, attemptId)
+    const originalText = pages.map(({ text, embeddedText }) => embeddedText ? embeddedText + '\n\n' + text : text).join('\n\n')
+    const pageMetadata = pages.map(({ page, source, confidence, embeddedText }) => ({ page, source, confidence, mixed: !!embeddedText }))
+    const args = [originalText, JSON.stringify(pageMetadata), JSON.stringify(candidates), documentId, attemptId] as const
+    if (!this.finishJob.run(...args).changes) {
+      this.database.prepare(`UPDATE document_inbox SET status = 'Completed', original_text = ?, pages_json = ?,
+        candidates_json = ?, lease_until = NULL, attempt_id = NULL WHERE id = ? AND attempt_id = ?`).run(...args)
+    }
   }
 
   fail(documentId: string, attemptId: string, error: string) {
-    this.failJob.run(error, documentId, attemptId)
+    if (!this.failJob.run(error, documentId, attemptId).changes) {
+      this.database.prepare(`UPDATE document_inbox SET status = 'Failed', error = ?, lease_until = NULL,
+        attempt_id = NULL WHERE id = ? AND attempt_id = ?`).run(error, documentId, attemptId)
+    }
   }
 
   retry(registrationId: string, documentId: string) {

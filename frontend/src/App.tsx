@@ -4,6 +4,10 @@ import UserManagement from './auth/UserManagement'
 import { useAuth } from './auth/session'
 import AppLayout from './layouts/AppLayout'
 import ConnectionStatus from './components/ConnectionStatus'
+import StudentConfirmation from './registrations/StudentConfirmation'
+import SubmissionWorkspace from './registrations/SubmissionWorkspace'
+import FollowUp from './registrations/FollowUp'
+import DocumentInbox from './registrations/DocumentInbox'
 import RegistrationDashboard from './registrations/RegistrationDashboard'
 import { RegistrationDetails, StudentRegistrations } from './registrations/StudentRegistrations'
 import RegistrationOcr from './registrations/RegistrationOcr'
@@ -22,11 +26,10 @@ function WorkspaceApp() {
   const { user } = useAuth()
   const hash = useSyncExternalStore(subscribeToHash, getHash)
   const [route, search = ''] = hash.split('?')
-  const detailPrefix = '#registrations/'
-  const registrationId = route.startsWith(detailPrefix) ? route.slice(detailPrefix.length) : ''
+  const registrationId = /^#registrations\/([^/]+)$/.exec(route)?.[1]
   const ocrRoute = /^#registrations\/([^/]+)\/documents\/([^/]+)\/ocr$/.exec(route)
   const verificationRoute = /^#registrations\/([^/]+)\/verification$/.exec(route)
-  const registrationsPage = route === '#registrations' || Boolean(registrationId)
+  const registrationsPage = route === '#registrations' || registrationId || ocrRoute || verificationRoute
 
   if (route === '#users' || (registrationsPage && user.role === 'Administrator')) {
     return (
@@ -34,11 +37,35 @@ function WorkspaceApp() {
         {route === '#users' && user.role === 'Administrator' ? <UserManagement /> : (
           <div className="page-heading">
             <h1>Access restricted</h1>
-            <p>Your role does not have access to this workspace.</p>
+            <p>{user.role === 'Administrator' ? 'Registration officers and reviewers manage student records.'
+              : 'Administrators manage staff accounts.'}</p>
+            <a className="overview-registrations-link" href="#overview">Back to your workspace</a>
           </div>
         )}
       </AppLayout>
     )
+  }
+
+  if (route === '#submission') {
+    return <AppLayout activePage="registrations">
+      {user.role === 'Administrator' ? <h1>Access restricted</h1> : <SubmissionWorkspace />}
+    </AppLayout>
+  }
+
+  if (route === '#follow-up') {
+    return <AppLayout activePage="overview">
+      {user.role === 'Administrator' ? <h1>Access restricted</h1> : <FollowUp key={search} search={search} />}
+    </AppLayout>
+  }
+
+  if (route === '#document-inbox') {
+    return <AppLayout activePage="registrations">
+      {user.role === 'Registration Officer' ? <DocumentInbox /> : <div className="page-heading">
+        <h1>Access restricted</h1>
+        <p>Registration officers manage the document queue.</p>
+        <a href="#overview">Back to your workspace</a>
+      </div>}
+    </AppLayout>
   }
 
   if (registrationsPage) {
@@ -60,6 +87,18 @@ function WorkspaceApp() {
       <AppLayout activePage="connection">
         <div className="page-heading"><h1>System status</h1></div>
         <ConnectionStatus />
+      </AppLayout>
+    )
+  }
+
+  if (route && route !== '#overview') {
+    return (
+      <AppLayout activePage={null}>
+        <div className="page-heading">
+          <h1>Page not found</h1>
+          <p>This address does not match a Pramaan page.</p>
+          <a className="overview-registrations-link" href="#overview">Back to your workspace</a>
+        </div>
       </AppLayout>
     )
   }
@@ -87,5 +126,10 @@ function WorkspaceApp() {
 }
 
 export default function App() {
+  const hash = useSyncExternalStore(subscribeToHash, getHash)
+  if (hash.startsWith('#student/')) {
+    const token = hash.slice('#student/'.length)
+    return <StudentConfirmation key={token} token={token} />
+  }
   return <AuthGate><WorkspaceApp /></AuthGate>
 }

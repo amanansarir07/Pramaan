@@ -17,7 +17,7 @@ const fields = [
 type Field = (typeof fields)[number]['name']
 type Calendar = 'BS' | 'AD' | 'Unknown'
 type ReviewFields = Record<Field, string> & { dateCalendar: Calendar }
-type Candidate = { value: string; page: number; calendar?: Calendar }
+type Candidate = { value: string; page: number; calendar?: Calendar; source?: string }
 type Review = { revision: number; fields: ReviewFields; reviewedAt: string }
 
 interface Extraction {
@@ -25,7 +25,7 @@ interface Extraction {
   mediaType: string
   status: 'Pending' | 'Processing' | 'Completed' | 'Failed'
   originalText: string | null
-  pages: { page: number; source: string; confidence: number | null }[]
+  pages: { page: number; source: string; confidence: number | null; mixed?: boolean }[]
   candidates: Partial<Record<Field, Candidate[]>>
   error: string | null
   reviewEnabled: boolean
@@ -87,7 +87,7 @@ function CandidateFields({ candidates }: { candidates: Extraction['candidates'] 
             {candidates[name]?.length ? candidates[name].map((candidate) => (
               <span className="ocr-candidate" key={`${candidate.value}-${candidate.calendar ?? ''}`}>
                 {candidate.value}
-                <small>Page {candidate.page}{candidate.calendar ? ` · ${calendarNames[candidate.calendar]}` : ''}</small>
+                <small>Page {candidate.page}{candidate.source ? ' / ' + candidate.source : ''}{candidate.calendar ? ` · ${calendarNames[candidate.calendar]}` : ''}</small>
               </span>
             )) : <span className="muted">No candidate found</span>}
           </dd>
@@ -268,9 +268,9 @@ export default function RegistrationOcr({ registrationId, documentId }: { regist
                 <details className="ocr-original">
                   <summary>Original extracted text</summary>
                   <ul className="ocr-page-sources" aria-label="Extraction by page">
-                    {result.pages.map(({ page, source, confidence }) => (
+                    {result.pages.map(({ page, source, confidence, mixed }) => (
                       <li key={page}>
-                        Page {page} · {source}{confidence === null ? ' · No confidence score' : ` · ${Math.round(confidence)}% OCR confidence`}
+                        Page {page} · {mixed ? 'Embedded PDF text and OCR' : source}{confidence === null ? ' · No confidence score' : ` · ${Math.round(confidence)}% page OCR confidence`}
                       </li>
                     ))}
                   </ul>

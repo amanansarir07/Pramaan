@@ -13,6 +13,18 @@ export interface ReviewCommand {
   note: string
   reportVersion?: string
   findingIndex?: number
+  choice?: ReviewChoice
+}
+
+export type ReviewChoice = { kind: 'keep' | 'acknowledge' | 'reuse' }
+  | { kind: 'evidence'; sourceIndex: number; valueIndex: number }
+
+interface FieldDecision {
+  kind: ReviewChoice['kind']
+  field: Finding['field']
+  value?: string
+  calendar?: 'BS' | 'AD' | 'Unknown'
+  source?: string
 }
 
 interface Resolution {
@@ -20,9 +32,10 @@ interface Resolution {
   actor: string
   note: string
   resolvedAt: string
+  decisionJson: string | null
 }
 
-const mandatory = ({ status }: Finding) => status === 'Mismatch' || status === 'Possible mismatch'
+const mandatory = ({ status }: Finding) => status !== 'Match'
 const fieldLabels: Record<Finding['field'], string> = {
   studentName: 'Student full name',
   dateOfBirth: 'Date of birth',
@@ -40,6 +53,8 @@ export class ReviewService {
   private readonly addAudit
   private readonly readResolutions
   private readonly addResolution
+  private readonly readApproval
+  private readonly addApproval
 
   constructor(private readonly database: DatabaseSync, private readonly verification: VerificationRepository) {
     this.readStatus = database.prepare('SELECT status FROM registration_workflow WHERE registration_id = ?')
@@ -58,16 +73,17 @@ export class ReviewService {
       VALUES (?, ?, COALESCE(?, audit_user_name()), ?, audit_user_id())
     `)
     this.readResolutions = database.prepare(`
-      SELECT finding_index AS "index", actor, note, resolved_at AS resolvedAt
+      SELECT finding_index AS "index", actor, note, resolved_at AS resolvedAt, decision_json AS decisionJson
       FROM registration_resolutions WHERE registration_id = ? AND report_version = ? AND user_id IS NOT NULL
     `)
     this.addResolution = database.prepare(`
-      INSERT INTO registration_resolutions(registration_id, report_version, finding_index, actor, note, resolved_at, user_id)
-      VALUES (?, ?, ?, ?, ?, ?, audit_user_id())
+      INSERT INTO registration_resolutions(registration_id, report_version, finding_index, actor, note, resolved_at, user_id, decision_json)
+      VALUES (?, ?, ?, ?, ?, ?, audit_user_id(), ?)
       ON CONFLICT DO UPDATE SET actor = excluded.actor, note = excluded.note,
-        resolved_at = excluded.resolved_at, user_id = excluded.user_id
-      WHERE registration_resolutions.user_id IS NULL AND excluded.user_id IS NOT NULL
+        resolved_at = excluded.resolved_at, user_id = excluded.user_id, decision_json = excluded.decision_json
     `)
+    this.readApproval = database.prepare('SELECT snapshot_json AS json FROM registration_approvals WHERE registration_id = ?')
+    this.addApproval = database.prepare('INSERT INTO registration_approvals VALUES (?, ?, ?)')
   }
 
   status(id: string) {
@@ -76,6 +92,17 @@ export class ReviewService {
 
   assertMutable(id: string) {
     if (this.status(id) === 'Approved') throw new ReviewConflict(approvedMessage)
+  }
+
+  assertReadyToVerify(id: string, documents: { total: number; completed: number }) {
+    this.assertMutable(id)
+    const status = this.status(id)
+    if (status !== 'Verification pending' && status !== 'Under review') {
+      throw new ReviewConflict('Submit the registration before running verification.')
+    }
+    if (!documents.total || documents.completed !== documents.total) {
+      throw new ReviewConflict('Complete text extraction for all supporting documents first.')
+    }
   }
 
   private write<T>(operation: () => T) {
@@ -92,7 +119,28 @@ export class ReviewService {
 
   private resolutions(registrationId: string, version: string) {
     const rows = this.readResolutions.all(registrationId, version) as unknown as Resolution[]
-    return new Map(rows.map((row) => [row.index, row]))
+    return new Map(rows.map(({ decisionJson, ...row }) => [row.index, {
+      ...row, decision: decisionJson ? JSON.parse(decisionJson) as FieldDecision : null,
+    }]))
+  }
+
+  historicalReport(registrationId: string, version: string) {
+    const report = this.verification.historicalReport(registrationId, version)
+    if (!report) return
+    const decisions = this.resolutions(registrationId, version)
+    return {
+      ...report,
+      findings: report.findings.map((finding, index) => ({ ...finding, index, resolution: decisions.get(index) ?? null })),
+    }
+  }
+
+  private studentReviewPending(id: string) {
+    return Boolean(this.database.prepare(`
+        SELECT 1 FROM student_invitations i WHERE registration_id = ? AND response_json ->> 'mode' = 'correct'
+          AND (decision_json IS NULL OR (decision_json ->> 'returned' = 1 AND NOT EXISTS (
+            SELECT 1 FROM student_invitations next WHERE next.registration_id = i.registration_id
+              AND next.sequence > i.sequence AND next.submitted_at IS NOT NULL)))
+      `).get(id))
   }
 
   workspace(registration: Registration) {
@@ -100,9 +148,9 @@ export class ReviewService {
     const snapshot = this.verification.snapshot(registration)
     const saved = this.verification.load(id)
     const stale = Boolean(saved && saved.fingerprint !== snapshot.fingerprint)
-    const decisions = saved ? this.resolutions(id, saved.fingerprint) : new Map<number, Resolution>()
+    const decisions = saved ? this.resolutions(id, saved.version) : undefined
     const findings = saved?.report.findings.map((finding, index) => ({
-      ...finding, index, mandatory: mandatory(finding), resolution: decisions.get(index) ?? null,
+      ...finding, index, mandatory: mandatory(finding), resolution: decisions?.get(index) ?? null,
     })) ?? []
     const extracted = snapshot.input.studentName.flatMap((source) => {
       if (!source.documentId) return []
@@ -114,33 +162,39 @@ export class ReviewService {
         })),
       }]
     })
+    const approval = this.readApproval.get(id) as { json: string } | undefined
     return {
       status: this.status(id),
+      studentReviewPending: this.studentReviewPending(id),
       documents: snapshot.documents,
       extracted,
-      report: saved ? { version: saved.fingerprint, stale, checkedAt: saved.report.checkedAt, ai: saved.report.ai, findings } : null,
+      report: saved ? { version: saved.version, stale, checkedAt: saved.report.checkedAt, ai: saved.report.ai, findings } : null,
       summary: {
         checked: findings.filter((finding) => finding.status !== 'Insufficient information').length,
         resolved: findings.filter((finding) => finding.resolution).length,
-        unresolved: findings.filter((finding) => finding.mandatory && !finding.resolution).length,
+        unresolved: findings.filter((finding) => finding.mandatory && !finding.resolution?.decision).length,
         insufficient: findings.filter((finding) => finding.status === 'Insufficient information').length,
       },
       history: this.readAudit.all(id),
+      verificationHistory: this.verification.history(id),
+      approval: approval ? JSON.parse(approval.json) as {
+        registration: Registration; fields: FieldDecision[]
+      } : null,
     }
   }
 
-  saveVerification(registration: Registration, version: string, report: VerificationReport) {
+  saveVerification(registration: Registration, version: string, report: VerificationReport, automatic = false) {
     this.write(() => {
       const id = registration.id
-      this.assertMutable(id)
       const snapshot = this.verification.snapshot(registration)
+      this.assertReadyToVerify(id, snapshot.documents)
       if (snapshot.fingerprint !== version) {
         throw new ReviewConflict('Document information changed during verification. Run it again.')
       }
+      if (automatic && this.verification.load(id)?.fingerprint === version) return
       this.verification.save(id, version, report)
       this.addAudit.run(id, 'verification_run', null, null)
-      if (this.status(id) === 'Verification pending'
-        && snapshot.documents.total > 0 && snapshot.documents.total === snapshot.documents.completed) {
+      if (this.status(id) === 'Verification pending') {
         this.changeStatus.run('Under review', null, null, id)
       }
     })
@@ -178,27 +232,65 @@ export class ReviewService {
         return
       }
       if (status !== 'Under review') throw new ReviewConflict('The registration must be under review for this decision.')
+      if (action === 'approve' && this.studentReviewPending(id)) throw new ReviewConflict('Resolve the student correction or receive a new response before approval.')
       const saved = this.verification.load(id)
-      if (!saved || saved.fingerprint !== snapshot.fingerprint || saved.fingerprint !== command.reportVersion) {
+      if (!saved || saved.fingerprint !== snapshot.fingerprint || saved.version !== command.reportVersion) {
         throw new ReviewConflict('Run verification on the current documents before making this decision.')
       }
       if (!snapshot.documents.total || snapshot.documents.total !== snapshot.documents.completed) {
         throw new ReviewConflict('Complete text extraction for all supporting documents first.')
       }
+      const decisions = this.resolutions(id, saved.version)
       if (action === 'resolve') {
         const index = command.findingIndex ?? -1
         const finding = saved.report.findings[index]
-        if (!finding || !mandatory(finding)) throw new ReviewConflict('Select a discrepancy that requires resolution.')
-        const inserted = this.addResolution.run(id, saved.fingerprint, index, reviewer, note, new Date().toISOString())
-        if (Number(inserted.changes) !== 1) throw new ReviewConflict('This discrepancy has already been resolved.')
-        this.addAudit.run(id, 'finding_resolved', reviewer, `${fieldLabels[finding.field]} · ${note}`)
+        if (!finding || !mandatory(finding) || !command.choice) throw new ReviewConflict('Select a finding and a decision.')
+        const { choice } = command
+        let decision: FieldDecision = { kind: choice.kind, field: finding.field }
+        if (finding.status === 'Insufficient information') {
+          if (choice.kind !== 'acknowledge') throw new ReviewConflict('Acknowledge the missing evidence and explain why review can proceed.')
+        } else if (choice.kind === 'reuse') {
+          const existing = [...decisions].find(([otherIndex, { decision }]) =>
+            otherIndex !== index && decision?.field === finding.field && decision.value !== undefined)?.[1].decision
+          if (!existing) throw new ReviewConflict('Choose a value for this field before reusing it.')
+          decision = existing
+        } else {
+          const source = choice.kind === 'keep'
+            ? snapshot.input[finding.field].find(({ origin }) => origin === 'Registration form')
+            : choice.kind === 'evidence' ? finding.sources[choice.sourceIndex] : undefined
+          const value = source?.values[choice.kind === 'evidence' ? choice.valueIndex : 0]
+          if (!source || !value) throw new ReviewConflict('Choose a value from the evidence or keep the current registration value.')
+          decision.value = value.value
+          decision.calendar = value.calendar
+          decision.source = source.name
+          for (const [otherIndex, other] of decisions) {
+            const recorded = other.decision
+            if (otherIndex !== index && recorded?.field === decision.field && recorded.value !== undefined
+              && (recorded.value !== decision.value || recorded.calendar !== decision.calendar)) {
+              throw new ReviewConflict('Use the same accepted value for all findings on this field.')
+            }
+          }
+        }
+        this.addResolution.run(id, saved.version, index, reviewer, note, new Date().toISOString(), JSON.stringify(decision))
+        this.addAudit.run(id, 'finding_resolved', reviewer,
+          `${fieldLabels[finding.field]} · ${decision.value ?? 'Missing evidence acknowledged'} · ${note}`)
         return
       }
-      const decisions = this.resolutions(id, saved.fingerprint)
-      if (saved.report.findings.some((finding, index) => mandatory(finding) && !decisions.has(index))) {
-        throw new ReviewConflict('Resolve all mandatory discrepancies before approving.')
+      if (saved.report.findings.some((finding, index) => mandatory(finding) && !decisions.get(index)?.decision)) {
+        throw new ReviewConflict('Resolve all discrepancies and acknowledge missing evidence before approving.')
+      }
+      const fields = new Map<Finding['field'], FieldDecision>()
+      for (const [field, sources] of Object.entries(snapshot.input) as [Finding['field'], typeof snapshot.input.studentName][]) {
+        const source = sources.find(({ origin }) => origin === 'Registration form')
+        if (source?.values[0]) fields.set(field, { field, kind: 'keep', value: source.values[0].value, calendar: source.values[0].calendar, source: source.name })
+      }
+      for (const { decision } of decisions.values()) {
+        if (decision?.value !== undefined) fields.set(decision.field, decision)
       }
       this.changeStatus.run('Approved', reviewer, note || null, id)
+      this.addApproval.run(id, saved.version, JSON.stringify({
+        registration: { ...registration, status: 'Approved' }, fields: [...fields.values()],
+      }))
     })
     return this.workspace(registration)
   }

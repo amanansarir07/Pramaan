@@ -5,6 +5,7 @@ import { EmptyState, LoadError, LoadingState } from '../components/Feedback'
 import { useApiQuery } from '../lib/useApiQuery'
 import type { RegistrationStatus } from './registrations'
 import { registrationsHref } from './workspaceRoutes'
+import FollowUp from './FollowUp'
 import './dashboard.css'
 
 const metrics = [
@@ -27,6 +28,13 @@ const activityLabels: Record<string, string> = {
   registration_created: 'Registration created',
   registration_updated: 'Student information updated',
   document_uploaded: 'Document uploaded',
+  document_assigned: 'Document assigned from queue',
+  student_invited: 'Student invitation issued',
+  student_invitation_revoked: 'Student invitation revoked',
+  student_confirmed: 'Student confirmed registration',
+  student_correction_requested: 'Student requested corrections',
+  student_correction_reviewed: 'Student correction reviewed',
+  student_correction_returned: 'Student correction returned',
   document_deleted: 'Document removed',
   extraction_completed: 'Extraction completed',
   extraction_failed: 'Extraction failed',
@@ -92,6 +100,7 @@ export default function RegistrationDashboard() {
         </Button>
       </div>
 
+      <FollowUp dashboard />
       {query.status === 'loading' && <div className="panel"><LoadingState>Loading registration dashboard…</LoadingState></div>}
       {query.status === 'error' && (
         <div className="panel"><LoadError message="Could not load the registration dashboard." onRetry={reload} /></div>

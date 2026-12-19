@@ -7,7 +7,7 @@ import type { ReviewService } from '../review/service.js'
 import type { DocumentCategory } from './categories.js'
 import type { RegistrationDocument, SqliteDocumentRepository } from './repository.js'
 
-const maxBytes = 10 * 1024 * 1024
+export const maxBytes = 10 * 1024 * 1024
 const fileTypes = [
   { ext: 'pdf', extensions: ['pdf'], mime: 'application/pdf', matches: (bytes: Buffer) => (
     /^%PDF-[12]\.\d(?:\r|\n)/.test(bytes.subarray(0, 16).toString('latin1'))
@@ -21,11 +21,31 @@ const fileTypes = [
   ) },
 ] as const
 
-const parseUpload = multer({
+export const parseUpload = multer({
   storage: multer.memoryStorage(),
   defParamCharset: 'utf8',
   limits: { fileSize: maxBytes + 1, files: 1, fields: 1, fieldSize: 128, fieldNameSize: 32, parts: 3 },
 }).single('file')
+
+export function validateDocument(file?: Express.Multer.File) {
+  if (!file || file.size === 0) {
+    return { status: 400, error: 'Choose a non-empty file.' }
+  }
+  if (file.size > maxBytes) {
+    return { status: 413, error: 'Each file must be 10 MB or smaller.' }
+  }
+
+  const originalName = (file.originalname.split(/[\\/]/).pop() ?? '').replace(/[\p{Cc}\p{Cf}]/gu, '').trim()
+  if (!originalName || originalName.length > 220) {
+    return { status: 400, error: 'Use a filename between 1 and 220 characters.' }
+  }
+  const extension = /\.([a-z0-9]+)$/i.exec(originalName)?.[1].toLowerCase()
+  const type = fileTypes.find(({ extensions }) => extensions.some((value) => value === extension))
+  if (!type || !type.matches(file.buffer) || (file.mimetype !== type.mime && file.mimetype !== 'application/octet-stream')) {
+    return { status: 415, error: 'File format does not match its extension. Choose a PDF, JPG, JPEG, or PNG.' }
+  }
+  return { file, originalName, type }
+}
 
 export function createDocumentsRouter(
   registrations: RegistrationRepository,
@@ -80,27 +100,12 @@ export function createDocumentsRouter(
       return
     }
 
-    const file = request.file
-    if (!file || file.size === 0) {
-      response.status(400).json({ error: 'Choose a non-empty file.' })
+    const upload = validateDocument(request.file)
+    if (upload.error !== undefined) {
+      response.status(upload.status).json({ error: upload.error })
       return
     }
-    if (file.size > maxBytes) {
-      response.status(413).json({ error: 'Each file must be 10 MB or smaller.' })
-      return
-    }
-
-    const originalName = (file.originalname.split(/[\\/]/).pop() ?? '').replace(/[\p{Cc}\p{Cf}]/gu, '').trim()
-    if (!originalName || originalName.length > 220) {
-      response.status(400).json({ error: 'Use a filename between 1 and 220 characters.' })
-      return
-    }
-    const extension = /\.([a-z0-9]+)$/i.exec(originalName)?.[1].toLowerCase()
-    const type = fileTypes.find(({ extensions }) => extensions.some((value) => value === extension))
-    if (!type || !type.matches(file.buffer) || (file.mimetype !== type.mime && file.mimetype !== 'application/octet-stream')) {
-      response.status(415).json({ error: 'File format does not match its extension. Choose a PDF, JPG, JPEG, or PNG.' })
-      return
-    }
+    const { file, originalName, type } = upload
 
     const registrationId = request.params.registrationId
     const id = randomUUID()

@@ -16,6 +16,16 @@ export function createVerificationRouter(
   const path = '/:registrationId/verification'
   const running = new Set<string>()
 
+  router.get(`${path}/history/:version`, (request, response) => {
+    response.set('Cache-Control', 'no-store')
+    const report = review.historicalReport(request.params.registrationId, request.params.version)
+    if (!report) {
+      response.status(404).json({ error: 'Verification report not found.' })
+      return
+    }
+    response.json(report)
+  })
+
   router.get(path, async (request, response) => {
     response.set('Cache-Control', 'no-store')
     const { registrationId } = request.params
@@ -49,8 +59,8 @@ export function createVerificationRouter(
         response.status(404).json({ error: 'Registration not found.' })
         return
       }
-      review.assertMutable(registrationId)
       const snapshot = repository.snapshot(registration)
+      review.assertReadyToVerify(registrationId, snapshot.documents)
       const findings = verify(snapshot.input)
       const ai = await addAdvisoryFindings(findings, provider)
       const report = {

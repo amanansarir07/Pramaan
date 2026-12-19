@@ -63,6 +63,156 @@ const migrations = [
   END;`,
   reviewSchema,
   authSchema,
+  `ALTER TABLE registration_verifications ADD COLUMN report_version TEXT;
+  ALTER TABLE registration_resolutions ADD COLUMN decision_json TEXT;
+  CREATE TABLE registration_verification_history (
+    sequence INTEGER PRIMARY KEY,
+    registration_id TEXT NOT NULL REFERENCES registrations(id) ON DELETE CASCADE,
+    version TEXT NOT NULL,
+    report_json TEXT NOT NULL,
+    UNIQUE (registration_id, version)
+  ) STRICT;
+  INSERT INTO registration_verification_history (registration_id, version, report_json)
+    SELECT registration_id, input_fingerprint, report_json FROM registration_verifications;
+  CREATE TABLE registration_approvals (
+    registration_id TEXT PRIMARY KEY REFERENCES registrations(id) ON DELETE CASCADE,
+    report_version TEXT NOT NULL,
+    snapshot_json TEXT NOT NULL
+  ) STRICT;`,
+  `ALTER TABLE registrations ADD COLUMN profile TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(profile));
+  ALTER TABLE registrations ADD COLUMN student_key TEXT;
+  CREATE UNIQUE INDEX unique_student ON registrations(student_key);
+  CREATE TABLE registration_imports (
+    registration_id TEXT PRIMARY KEY REFERENCES registrations(id),
+    batch_id TEXT NOT NULL, sheet TEXT NOT NULL, row_number INTEGER NOT NULL,
+    original_json TEXT NOT NULL, student_key TEXT NOT NULL UNIQUE,
+    imported_by TEXT NOT NULL REFERENCES users(id),
+    imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  ) STRICT;
+  CREATE TRIGGER audit_profile_update AFTER UPDATE OF profile ON registrations
+  WHEN OLD.profile <> NEW.profile AND OLD.student_full_name = NEW.student_full_name
+    AND OLD.school_name = NEW.school_name AND OLD.grade = NEW.grade AND OLD.academic_year = NEW.academic_year BEGIN
+    INSERT INTO registration_audit(registration_id, kind, actor, user_id)
+    VALUES(NEW.id, 'registration_updated', audit_user_name(), audit_user_id());
+  END;`,
+  `CREATE TABLE document_inbox (
+    id TEXT PRIMARY KEY,
+    category_id TEXT NOT NULL,
+    category_label TEXT NOT NULL,
+    original_name TEXT NOT NULL,
+    stored_name TEXT NOT NULL,
+    media_type TEXT NOT NULL,
+    content BLOB NOT NULL,
+    uploaded_by TEXT NOT NULL REFERENCES users(id),
+    uploaded_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'Pending' CHECK (status IN ('Pending','Processing','Completed','Failed')),
+    attempt_id TEXT, lease_until INTEGER, error TEXT,
+    original_text TEXT, pages_json TEXT, candidates_json TEXT
+  ) STRICT;`,
+  `CREATE TABLE student_invitations (
+    sequence INTEGER PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE,
+    registration_id TEXT NOT NULL REFERENCES registrations(id) ON DELETE CASCADE,
+    created_by TEXT NOT NULL REFERENCES users(id), created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+    revoked_at INTEGER, revocation_reason TEXT,
+    response_json TEXT, submitted_at INTEGER,
+    delivery_status TEXT NOT NULL DEFAULT 'Local outbox'
+  ) STRICT;
+  CREATE INDEX student_invitation_registration ON student_invitations(registration_id, sequence DESC);
+  CREATE TABLE student_response_files (
+    id TEXT PRIMARY KEY, invitation_id INTEGER NOT NULL REFERENCES student_invitations(sequence) ON DELETE CASCADE,
+    name TEXT NOT NULL, media_type TEXT NOT NULL, content BLOB NOT NULL
+  ) STRICT;
+  CREATE TRIGGER revoke_invitation_edit AFTER UPDATE OF student_full_name, school_name, grade, academic_year, profile ON registrations WHEN OLD.student_full_name <> NEW.student_full_name OR OLD.school_name <> NEW.school_name OR OLD.grade <> NEW.grade OR OLD.academic_year <> NEW.academic_year OR OLD.profile <> NEW.profile BEGIN
+    UPDATE student_invitations SET revoked_at = CAST(unixepoch('subsec') * 1000 AS INTEGER), revocation_reason = 'Record changed'
+      WHERE registration_id = NEW.id AND revoked_at IS NULL AND submitted_at IS NULL;
+  END;
+  CREATE TRIGGER revoke_invitation_approval AFTER UPDATE OF status ON registration_workflow WHEN NEW.status = 'Approved' BEGIN
+    UPDATE student_invitations SET revoked_at = CAST(unixepoch('subsec') * 1000 AS INTEGER), revocation_reason = 'Record approved'
+      WHERE registration_id = NEW.registration_id AND revoked_at IS NULL AND submitted_at IS NULL;
+  END;
+  CREATE TRIGGER revoke_invitation_new_file AFTER INSERT ON registration_documents BEGIN
+    UPDATE student_invitations SET revoked_at = CAST(unixepoch('subsec') * 1000 AS INTEGER), revocation_reason = 'Evidence changed'
+      WHERE registration_id = NEW.registration_id AND revoked_at IS NULL AND submitted_at IS NULL;
+  END;
+  CREATE TRIGGER revoke_invitation_old_file AFTER DELETE ON registration_documents BEGIN
+    UPDATE student_invitations SET revoked_at = CAST(unixepoch('subsec') * 1000 AS INTEGER), revocation_reason = 'Evidence changed'
+      WHERE registration_id = OLD.registration_id AND revoked_at IS NULL AND submitted_at IS NULL;
+  END;`,
+  `ALTER TABLE student_invitations ADD COLUMN decision_json TEXT;
+  CREATE TABLE student_reminders (
+    invitation_id INTEGER PRIMARY KEY REFERENCES student_invitations(sequence) ON DELETE CASCADE,
+    due_at INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'Scheduled',
+    claimed_at INTEGER
+  ) STRICT;
+  CREATE TABLE verification_jobs (
+    registration_id TEXT PRIMARY KEY REFERENCES registrations(id) ON DELETE CASCADE,
+    queued_at INTEGER NOT NULL
+  ) STRICT;
+  INSERT INTO student_reminders(invitation_id, due_at)
+    SELECT sequence, created_at + 86400000 FROM student_invitations
+    WHERE submitted_at IS NULL AND revoked_at IS NULL;
+  INSERT INTO verification_jobs(registration_id, queued_at)
+    SELECT registration_id, CAST(unixepoch('subsec') * 1000 AS INTEGER) FROM registration_workflow
+    WHERE status = 'Verification pending' OR (status = 'Under review' AND EXISTS (
+      SELECT 1 FROM student_invitations i WHERE i.registration_id = registration_workflow.registration_id
+        AND i.response_json ->> 'mode' = 'correct' AND i.decision_json IS NULL
+    ));
+  CREATE TRIGGER schedule_student_reminder AFTER INSERT ON student_invitations BEGIN
+    INSERT INTO student_reminders(invitation_id, due_at) VALUES (NEW.sequence, NEW.created_at + 86400000);
+  END;
+  CREATE TRIGGER cancel_student_reminder AFTER UPDATE OF submitted_at, revoked_at ON student_invitations
+  WHEN NEW.submitted_at IS NOT NULL OR NEW.revoked_at IS NOT NULL BEGIN
+    UPDATE student_reminders SET status = 'Cancelled' WHERE invitation_id = NEW.sequence AND status = 'Scheduled';
+  END;
+  CREATE TRIGGER queue_comparison_response AFTER UPDATE OF submitted_at, decision_json ON student_invitations WHEN NEW.submitted_at IS NOT NULL BEGIN
+    INSERT INTO verification_jobs(registration_id, queued_at)
+      SELECT registration_id, CAST(unixepoch('subsec') * 1000 AS INTEGER) FROM registration_workflow
+        WHERE registration_id = NEW.registration_id AND status IN ('Verification pending', 'Under review')
+      ON CONFLICT(registration_id) DO UPDATE SET queued_at = excluded.queued_at;
+  END;
+  CREATE TRIGGER queue_comparison_submission AFTER UPDATE OF status ON registration_workflow WHEN NEW.status = 'Verification pending' BEGIN
+    INSERT INTO verification_jobs(registration_id, queued_at)
+      SELECT registration_id, CAST(unixepoch('subsec') * 1000 AS INTEGER) FROM registration_workflow
+        WHERE registration_id = NEW.registration_id AND status IN ('Verification pending', 'Under review')
+      ON CONFLICT(registration_id) DO UPDATE SET queued_at = excluded.queued_at;
+  END;
+  CREATE TRIGGER queue_comparison_form AFTER UPDATE OF student_full_name, school_name, academic_year, grade, profile ON registrations WHEN 1 BEGIN
+    INSERT INTO verification_jobs(registration_id, queued_at)
+      SELECT registration_id, CAST(unixepoch('subsec') * 1000 AS INTEGER) FROM registration_workflow
+        WHERE registration_id = NEW.id AND status IN ('Verification pending', 'Under review')
+      ON CONFLICT(registration_id) DO UPDATE SET queued_at = excluded.queued_at;
+  END;
+  CREATE TRIGGER queue_comparison_extraction AFTER UPDATE OF status ON document_extractions WHEN NEW.status = 'Completed' BEGIN
+    INSERT INTO verification_jobs(registration_id, queued_at)
+      SELECT registration_id, CAST(unixepoch('subsec') * 1000 AS INTEGER) FROM registration_workflow
+        WHERE registration_id = (SELECT registration_id FROM registration_documents WHERE id = NEW.document_id) AND status IN ('Verification pending', 'Under review')
+      ON CONFLICT(registration_id) DO UPDATE SET queued_at = excluded.queued_at;
+  END;
+  CREATE TRIGGER queue_comparison_ocr_review AFTER INSERT ON document_ocr_reviews WHEN 1 BEGIN
+    INSERT INTO verification_jobs(registration_id, queued_at)
+      SELECT registration_id, CAST(unixepoch('subsec') * 1000 AS INTEGER) FROM registration_workflow
+        WHERE registration_id = (SELECT registration_id FROM registration_documents WHERE id = NEW.document_id) AND status IN ('Verification pending', 'Under review')
+      ON CONFLICT(registration_id) DO UPDATE SET queued_at = excluded.queued_at;
+  END;
+  CREATE TRIGGER queue_comparison_evidence_removed AFTER DELETE ON registration_documents WHEN 1 BEGIN
+    INSERT INTO verification_jobs(registration_id, queued_at)
+      SELECT registration_id, CAST(unixepoch('subsec') * 1000 AS INTEGER) FROM registration_workflow
+        WHERE registration_id = OLD.registration_id AND status IN ('Verification pending', 'Under review')
+      ON CONFLICT(registration_id) DO UPDATE SET queued_at = excluded.queued_at;
+  END;`,
+  `CREATE TABLE submission_checks (
+    sequence INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    cohort TEXT NOT NULL,
+    baseline_version TEXT NOT NULL,
+    file_hash TEXT NOT NULL,
+    checked_by TEXT NOT NULL REFERENCES users(id),
+    checked_at TEXT NOT NULL,
+    passed INTEGER NOT NULL CHECK(passed IN (0, 1)),
+    report_json TEXT NOT NULL CHECK(json_valid(report_json))
+  ) STRICT;
+  CREATE INDEX submission_checks_cohort ON submission_checks(cohort, sequence DESC);`,
 ]
 
 export function migrateDatabase(database: DatabaseSync) {

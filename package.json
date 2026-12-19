@@ -1,0 +1,10 @@
+{
+  "name": "pramaan",
+  "private": true,
+  "scripts": {
+    "install:local": "npm --prefix backend ci && npm --prefix frontend ci",
+    "build": "npm --prefix backend run build && npm --prefix frontend run build",
+    "test": "npm --prefix backend test",
+    "demo": "node scripts/demo.cjs"
+  }
+}

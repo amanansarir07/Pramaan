@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import type { FieldName } from '../ocr/candidates.js'
 import type { DraftFinding } from './compare.js'
 import type { AiObservation, VerificationReport } from './types.js'
@@ -31,11 +32,12 @@ export function createVerificationAi(env = process.env): VerificationAiProvider 
 
   return {
     async compare(input) {
-      const response = await fetch(url, {
+      const signal = AbortSignal.timeout(8000)
+      const request: RequestInit = {
         method: 'POST',
         headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
         redirect: 'error',
-        signal: AbortSignal.timeout(8000),
+        signal,
         body: JSON.stringify({
           model,
           messages: [{ role: 'system', content: instructions }, { role: 'user', content: JSON.stringify(input) }],
@@ -54,8 +56,21 @@ export function createVerificationAi(env = process.env): VerificationAiProvider 
           },
           max_completion_tokens: 120,
         }),
-      })
-      if (!response.ok) throw new Error('AI provider request failed.')
+      }
+      let response = await fetch(url, request)
+      if ([429, 502, 503, 504].includes(response.status)) {
+        const retryAfter = response.headers.get('Retry-After')
+        const wait = retryAfter === null ? 250 : /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Infinity
+        if (wait <= 1000) {
+          await response.body?.cancel()
+          await delay(wait, undefined, { signal })
+          response = await fetch(url, request)
+        }
+      }
+      if (!response.ok) {
+        await response.body?.cancel()
+        throw new Error('AI provider request failed.')
+      }
       const result: { choices?: { message?: { content?: unknown; refusal?: unknown } }[] } = await response.json()
       const message = result?.choices?.[0]?.message
       if (message?.refusal || typeof message?.content !== 'string' || message.content.length > 120) {

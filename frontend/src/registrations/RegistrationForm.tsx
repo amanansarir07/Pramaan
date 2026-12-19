@@ -7,7 +7,7 @@ import { api } from '../lib/api'
 import { documentError } from './documentUploads'
 import {
   getServerFieldErrors,
-  registrationFields,
+  registrationFields, requiredField,
   validateRegistration,
   type FieldErrors,
   type Registration,
@@ -39,7 +39,7 @@ export default function RegistrationForm({ onSaved, onCancel, registration }: Re
       const firstError = registrationFields.find(({ name }) => fieldErrors[name])
       if (!firstError) return
       const input = formRef.current?.elements.namedItem(firstError.name)
-      if (input instanceof HTMLInputElement) input.focus()
+      if (input instanceof HTMLElement) input.focus()
     })
   }
 
@@ -48,12 +48,8 @@ export default function RegistrationForm({ onSaved, onCancel, registration }: Re
     if (submitting.current) return
 
     const data = new FormData(event.currentTarget)
-    const input: RegistrationInput = {
-      studentFullName: String(data.get('studentFullName') ?? '').trim(),
-      schoolName: String(data.get('schoolName') ?? '').trim(),
-      grade: String(data.get('grade') ?? '').trim(),
-      academicYear: String(data.get('academicYear') ?? '').trim(),
-    }
+    const input = Object.fromEntries(registrationFields.map(({ name }) =>
+      [name, String(data.get(name) ?? '').trim()])) as RegistrationInput
     const fieldErrors = validateRegistration(input)
 
     if (Object.keys(fieldErrors).length > 0) {
@@ -82,7 +78,7 @@ export default function RegistrationForm({ onSaved, onCancel, registration }: Re
 
   return (
     <Dialog title={registration ? 'Edit student information' : 'New registration'}
-      description={registration ? 'All fields are required.' : 'All fields are required. This registration will be saved as a draft.'}
+      description={registration?.importSource ? 'School, year and student ID identify the imported row. Required fields are marked *.' : 'Required fields are marked *. Enter dates with their calendar.'}
       onDismiss={onCancel} busy={saving}>
       <form ref={formRef} className="registration-dialog-form" onSubmit={submit} noValidate aria-busy={saving}>
         {message && <Alert>{message}</Alert>}
@@ -91,16 +87,24 @@ export default function RegistrationForm({ onSaved, onCancel, registration }: Re
             const describedBy = [hint && `${name}-hint`, errors[name] && `${name}-error`]
               .filter(Boolean).join(' ') || undefined
             return (
-              <Field htmlFor={name} label={label} hint={hint || undefined} error={errors[name]} key={name}>
-                <input
+              <Field htmlFor={name} label={requiredField(name) ? label + ' *' : label} hint={hint || undefined} error={errors[name]} key={name}>
+                {name === 'dateCalendar' ? (
+                  <select id={name} name={name} defaultValue={registration?.dateCalendar ?? ''}
+                    aria-invalid={!!errors[name]} aria-describedby={describedBy}>
+                    <option value="">Select calendar</option>
+                    <option value="AD">AD / Gregorian</option>
+                    <option value="BS">BS / Bikram Sambat</option>
+                  </select>
+                ) : <input
                   id={name}
                   name={name}
                   defaultValue={registration?.[name]}
-                  required
+                  required={requiredField(name)}
+                  readOnly={!!registration?.importSource && ['schoolName', 'academicYear', 'studentId'].includes(name)}
                   maxLength={maxLength}
                   aria-invalid={errors[name] ? true : undefined}
                   aria-describedby={describedBy}
-                />
+                />}
               </Field>
             )
           })}

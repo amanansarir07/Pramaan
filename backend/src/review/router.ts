@@ -1,6 +1,16 @@
 import { Router } from 'express'
 import type { RegistrationRepository } from '../registrations/repository.js'
-import type { ReviewCommand, ReviewService } from './service.js'
+import type { ReviewChoice, ReviewCommand, ReviewService } from './service.js'
+
+function parseChoice(value: unknown): ReviewChoice | undefined {
+  if (!value || typeof value !== 'object') return
+  const { kind, sourceIndex, valueIndex } = value as Record<string, unknown>
+  if (kind === 'keep' || kind === 'acknowledge' || kind === 'reuse') return { kind }
+  if (kind === 'evidence' && typeof sourceIndex === 'number' && Number.isSafeInteger(sourceIndex) && sourceIndex >= 0
+    && typeof valueIndex === 'number' && Number.isSafeInteger(valueIndex) && valueIndex >= 0) {
+    return { kind, sourceIndex, valueIndex }
+  }
+}
 
 function parseCommand(body: unknown): ReviewCommand | undefined {
   if (!body || typeof body !== 'object') return
@@ -10,10 +20,13 @@ function parseCommand(body: unknown): ReviewCommand | undefined {
     || ((action === 'resolve' || action === 'request-corrections' || action === 'note') && !note.trim())) return
   if ((action === 'resolve' || action === 'approve') && (typeof reportVersion !== 'string' || !/^[a-f0-9]{64}$/u.test(reportVersion))) return
   if (action === 'resolve' && (typeof findingIndex !== 'number' || !Number.isSafeInteger(findingIndex) || findingIndex < 0)) return
+  const choice = parseChoice((body as Record<string, unknown>).choice)
+  if (action === 'resolve' && !choice) return
   return {
     action, note: note.trim(),
     reportVersion: typeof reportVersion === 'string' ? reportVersion : undefined,
     findingIndex: typeof findingIndex === 'number' ? findingIndex : undefined,
+    choice,
   }
 }
 
@@ -40,7 +53,7 @@ export function createReviewRouter(registrations: RegistrationRepository, review
     }
     const command = parseCommand(request.body)
     if (!command) {
-      response.status(400).json({ error: 'Check the reviewer name, note and selected review action.' })
+      response.status(400).json({ error: 'Check the selected review action and note. Refresh the review before trying again.' })
       return
     }
     const user = request.authUser

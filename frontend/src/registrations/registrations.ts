@@ -5,13 +5,26 @@ export const registrationFields = [
   { name: 'schoolName', label: 'School name', maxLength: 160, hint: '' },
   { name: 'grade', label: 'Class / Grade', maxLength: 40, hint: '' },
   { name: 'academicYear', label: 'Academic year', maxLength: 9, hint: 'Use 2026 or 2026-2027.' },
+  { name: 'studentId', label: 'Student ID', maxLength: 64, hint: '' },
+  { name: 'symbolNumber', label: 'SEE symbol number', maxLength: 64, hint: '' },
+  { name: 'nepaliName', label: 'Student name in Nepali', maxLength: 120, hint: '' },
+  { name: 'previousSchool', label: 'Previous school', maxLength: 160, hint: '' },
+  { name: 'dateOfBirth', label: 'Date of birth', maxLength: 10, hint: 'YYYY-MM-DD' },
+  { name: 'dateCalendar', label: 'Birth calendar', maxLength: 2, hint: '' },
+  { name: 'guardianNames', label: 'Guardian name', maxLength: 120, hint: '' },
+  { name: 'phone', label: 'Contact phone', maxLength: 25, hint: 'Include the country code if available.' },
 ] as const
+
+export function requiredField(name: string) {
+  return ['studentFullName', 'schoolName', 'grade', 'academicYear'].includes(name)
+}
 
 type RegistrationField = (typeof registrationFields)[number]['name']
 export type RegistrationInput = Record<RegistrationField, string>
 export type FieldErrors = Partial<RegistrationInput>
 
 export interface Registration extends RegistrationInput {
+  importSource?: { sheet: string; row: number; batchId: string }
   id: string
   status: RegistrationStatus
 }
@@ -25,7 +38,7 @@ export type RegistrationStatus = (typeof registrationStatuses)[number]
 export function validateRegistration(input: RegistrationInput): FieldErrors {
   const errors: FieldErrors = {}
   for (const { name, label, maxLength } of registrationFields) {
-    if (!input[name]) {
+    if (!input[name] && requiredField(name)) {
       errors[name] = `${label} is required.`
     } else if (input[name].length > maxLength) {
       errors[name] = `${label} must be ${maxLength} characters or fewer.`
@@ -39,6 +52,10 @@ export function validateRegistration(input: RegistrationInput): FieldErrors {
     }
   }
 
+  if (input.dateOfBirth || input.dateCalendar) {
+    if (!/^[0-9\u0966-\u096f]{4}-[0-9\u0966-\u096f]{2}-[0-9\u0966-\u096f]{2}$/.test(input.dateOfBirth)) errors.dateOfBirth = 'Use YYYY-MM-DD.'
+    if (!input.dateCalendar) errors.dateCalendar = 'Choose AD or BS.'
+  }
   return errors
 }
 

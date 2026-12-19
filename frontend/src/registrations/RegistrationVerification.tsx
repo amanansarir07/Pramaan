@@ -7,6 +7,7 @@ import { useApiQuery } from '../lib/useApiQuery'
 import { documentError } from './documentUploads'
 import type { RegistrationStatus } from './registrations'
 import { calendarLabels, fieldLabels } from './verificationLabels'
+import { useExtractionProgress, verificationSubmitted, type EvidenceProgress } from './verificationReadiness'
 import './verification.css'
 
 const statuses = ['Match', 'Possible mismatch', 'Mismatch', 'Insufficient information'] as const
@@ -38,7 +39,7 @@ interface VerificationState {
   status: RegistrationStatus
   aiAvailable: boolean
   stale: boolean
-  documents: { total: number; completed: number }
+  documents: EvidenceProgress
   report: { findings: Finding[]; checkedAt: string; ai: 'Unavailable' | 'Not needed' | 'Completed' | 'Partial' | 'Failed' } | null
 }
 
@@ -106,6 +107,20 @@ export function VerificationFinding({ finding, registrationId, children }: {
 
 const publishedDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
+export function ExtractionProgress({ documents, registrationId }: { documents: EvidenceProgress; registrationId: string }) {
+  return (
+    <>
+      <p role="status">{documents.completed} of {documents.total} supporting documents have completed extraction.</p>
+      {(documents.failed ?? []).map(({ documentId, name }) => (
+        <p key={documentId}>Extraction failed for{' '}
+          <a className="documents-action" href={`#registrations/${registrationId}/documents/${documentId}/ocr`}>{name}</a>.
+          {' '}Open the document to retry extraction.
+        </p>
+      ))}
+    </>
+  )
+}
+
 export default function RegistrationVerification({ registrationId }: { registrationId: string }) {
   const { user } = useAuth()
   const path = `/registrations/${encodeURIComponent(registrationId)}/verification`
@@ -114,8 +129,11 @@ export default function RegistrationVerification({ registrationId }: { registrat
   const [latest, setLatest] = useState<VerificationState>()
   const [running, setRunning] = useState(false)
   const [failure, setFailure] = useState('')
-  const [filter, setFilter] = useState('Discrepancies')
+  const [filter, setFilter] = useState('Needs attention')
   const state = latest ?? (query.status === 'ready' ? query.data : undefined)
+  const submitted = Boolean(state && verificationSubmitted(state.status))
+  const ready = Boolean(state?.documents.total && state.documents.total === state.documents.completed)
+  useExtractionProgress(path, submitted && !ready && !running, setLatest)
 
   useEffect(() => { heading.current?.focus() }, [])
 
@@ -135,7 +153,8 @@ export default function RegistrationVerification({ registrationId }: { registrat
 
   const report = state?.report
   const shown = report?.findings.filter((finding) => filter === 'All findings' || finding.status === filter
-    || (filter === 'Discrepancies' && (finding.status === 'Mismatch' || finding.status === 'Possible mismatch'))) ?? []
+    || (filter === 'Needs attention' && finding.status !== 'Match')) ?? []
+  const count = (status: Status) => report?.findings.filter((finding) => finding.status === status).length ?? 0
 
   return (
     <>
@@ -145,8 +164,8 @@ export default function RegistrationVerification({ registrationId }: { registrat
           <h1 ref={heading} tabIndex={-1}>Cross-document verification</h1>
           <p>Compare fields across sources. A match shows agreement between records.</p>
         </div>
-        {state && state.status !== 'Approved' && user.role === 'Reviewer' && (
-          <Button variant="primary" onClick={() => void run()} busy={running}>
+        {submitted && user.role === 'Reviewer' && (
+          <Button variant="primary" onClick={() => void run()} disabled={!ready} busy={running}>
             {running ? 'Comparing…' : 'Run verification'}
           </Button>
         )}
@@ -158,7 +177,7 @@ export default function RegistrationVerification({ registrationId }: { registrat
       {state && (
         <>
           <div className="verification-meta">
-            <p>{state.documents.completed} of {state.documents.total} uploaded documents have completed extraction.</p>
+            <ExtractionProgress documents={state.documents} registrationId={registrationId} />
             <p>{showAiStatus(state)}</p>
           </div>
           {state.stale && <Alert tone="warning">Document information changed. Run verification again to update these findings.</Alert>}
@@ -168,14 +187,14 @@ export default function RegistrationVerification({ registrationId }: { registrat
               <div>
                 <h2 id="verification-findings">Verification findings</h2>
                 {report && <p className="muted" role="status">
-                  {shown.length} of {report.findings.length} findings · {publishedDate.format(new Date(report.checkedAt))}
+                  {count('Mismatch')} mismatches · {count('Possible mismatch')} possible mismatches · {count('Insufficient information')} evidence gaps · {publishedDate.format(new Date(report.checkedAt))}
                 </p>}
               </div>
               {report && (
                 <div className="verification-filter">
                   <label htmlFor="verification-filter">Show</label>
                   <select id="verification-filter" value={filter} onChange={(event) => setFilter(event.target.value)}>
-                    <option>Discrepancies</option>
+                    <option>Needs attention</option>
                     <option>All findings</option>
                     {statuses.map((status) => (
                       <option key={status} value={status}>{status}</option>
@@ -184,10 +203,12 @@ export default function RegistrationVerification({ registrationId }: { registrat
                 </div>
               )}
             </div>
-            {!report ? <EmptyState title="No verification findings yet" description="Run verification to compare information across documents." />
+            {!report ? <EmptyState title="No verification findings yet"
+              description={!submitted ? 'Submit the registration to start verification.' : ready
+                ? 'Run verification to compare information across documents.' : 'Verification opens when extraction finishes.'} />
               : shown.length ? (
                 <ul>{shown.map((finding, index) => <VerificationFinding key={index} finding={finding} registrationId={registrationId} />)}</ul>
-              ) : <EmptyState title={filter === 'Discrepancies' ? 'No discrepancies found' : 'No findings match this filter'}
+              ) : <EmptyState title={filter === 'Needs attention' ? 'No discrepancies or evidence gaps found' : 'No findings match this filter'}
                 action={filter !== 'All findings' && <Button onClick={() => setFilter('All findings')}>Show all findings</Button>} />}
           </section>
         </>

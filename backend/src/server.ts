@@ -6,6 +6,8 @@ import { loadDocumentCategories } from './documents/categories.js'
 import { SqliteDocumentRepository } from './documents/repository.js'
 import { OcrRepository } from './ocr/repository.js'
 import { startOcrService } from './ocr/service.js'
+import { followUpWorker, startFollowUpWorker } from './registrations/follow-up-worker.js'
+import { smsProvider } from './registrations/student-review.js'
 import { SqliteRegistrationRepository } from './registrations/sqlite-repository.js'
 import { ReviewService } from './review/service.js'
 import { createVerificationAi } from './verification/ai.js'
@@ -28,8 +30,10 @@ function startServer() {
   try {
     const ocr = new OcrRepository(database)
     const verification = new VerificationRepository(database)
-    const app = createApp(new SqliteRegistrationRepository(database), new SqliteDocumentRepository(database),
-      categories, ocr, database, auth, verification, new ReviewService(database, verification), createVerificationAi())
+    const records = new SqliteRegistrationRepository(database)
+    const review = new ReviewService(database, verification)
+    const app = createApp(records, new SqliteDocumentRepository(database),
+      categories, ocr, database, auth, verification, review, createVerificationAi())
     const server = app.listen(port, '127.0.0.1', (error) => {
       if (error) {
         database.close()
@@ -40,10 +44,11 @@ function startServer() {
 
       console.log(`Pramaan backend listening on port ${port}`)
       const stopOcr = startOcrService(ocr)
+      const stopFollowUp = startFollowUpWorker(followUpWorker(database, records, verification, review, smsProvider(auth.origin)))
       function stopServer() {
         process.removeListener('SIGINT', stopServer)
         process.removeListener('SIGTERM', stopServer)
-        server.close(() => { void stopOcr().finally(() => database.close()) })
+        server.close(() => { void Promise.all([stopOcr(), stopFollowUp()]).finally(() => database.close()) })
       }
       process.once('SIGINT', stopServer)
       process.once('SIGTERM', stopServer)

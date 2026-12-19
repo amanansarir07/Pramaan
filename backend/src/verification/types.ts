@@ -11,7 +11,7 @@ export interface EvidenceSource {
   name: string
   documentId?: string
   categoryId?: string
-  origin: 'Registration form' | 'Extracted document' | 'Reviewer correction' | 'Extraction unavailable'
+  origin: 'Registration form' | 'Student proposal' | 'Extracted document' | 'Reviewer correction' | 'Extraction unavailable'
   values: EvidenceValue[]
 }
 

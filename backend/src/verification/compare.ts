@@ -134,6 +134,7 @@ function comparePair(field: FieldName, left: EvidenceSource, right: EvidenceSour
 
 export function verify(input: VerificationInput): DraftFinding[] {
   const findings: DraftFinding[] = []
+  const additionalGaps: DraftFinding[] = []
   for (const field of fieldNames) {
     const sources = input[field]
     const available = sources.filter(({ values }) => values.length > 0)
@@ -150,6 +151,13 @@ export function verify(input: VerificationInput): DraftFinding[] {
         findings.push({ field, sources: [left, right], ...comparePair(field, left, right) })
       }
     }
+    const missing = sources.filter(({ values }) => values.length === 0)
+    if (missing.length > 0) {
+      additionalGaps.push({ field, sources: missing, ...outcome('Insufficient information',
+        'These sources did not provide a readable value for this field.',
+        'Check the marked sources and determine whether the missing field is relevant to the registration.') })
+    }
   }
-  return findings
+  // Existing resolutions refer to finding positions. Keep comparison positions stable when adding coverage gaps.
+  return [...findings, ...additionalGaps]
 }

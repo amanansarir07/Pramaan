@@ -25,6 +25,8 @@ const filtered = `${joined}
   WHERE (? = '' OR workflow.status = ?)
     AND (? = '' OR instr(registration_search_key(record.student_full_name), ?) > 0
       OR instr(registration_search_key(record.school_name), ?) > 0
+      OR instr(registration_search_key(record.profile ->> 'studentId'), ?) > 0
+      OR instr(registration_search_key(record.profile ->> 'nepaliName'), ?) > 0
       OR instr(registration_search_key(record.id), ?) > 0)`
 
 function searchKey(value: string) {
@@ -107,7 +109,7 @@ export class RegistrationWorkspaceRepository {
   private prepareList(sort: RegistrationQuery['sort']) {
     return this.database.prepare(`
       SELECT record.id, record.student_full_name AS studentFullName, record.school_name AS schoolName,
-        record.grade, record.academic_year AS academicYear, workflow.status, record.created_at AS createdAt
+        record.profile ->> 'studentId' AS studentId, record.grade, record.academic_year AS academicYear, workflow.status, record.created_at AS createdAt
       ${filtered}
       ORDER BY ${ordering[sort]} LIMIT ? OFFSET ?
     `)
@@ -126,7 +128,7 @@ export class RegistrationWorkspaceRepository {
     return this.read(() => {
       const q = searchKey(query.q)
       const status = query.status ?? ''
-      const args = [status, status, q, q, q, q]
+      const args = [status, status, q, q, q, q, q, q]
       const total = Number(this.count.get(...args)?.total ?? 0)
       const pages = Math.max(1, Math.ceil(total / pageSize))
       const page = Math.min(query.page, pages)

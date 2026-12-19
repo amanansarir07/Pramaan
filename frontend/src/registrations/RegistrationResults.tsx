@@ -60,7 +60,7 @@ export default function RegistrationResults({ filters }: { filters: Registration
               <tr key={registration.id}>
                 <th scope="row">
                   <a href={detailHref(registration.id, { ...filters, page })}>{registration.studentFullName}</a>
-                  <span className="registration-school">{registration.schoolName}</span>
+                  <span className="registration-school">{registration.schoolName}{registration.studentId && ' / ' + registration.studentId}</span>
                   <span className="workspace-mobile-data">
                     Grade {registration.grade} · {registration.academicYear}
                     <br />Added <time dateTime={registration.createdAt}>{addedDate.format(new Date(registration.createdAt))}</time>

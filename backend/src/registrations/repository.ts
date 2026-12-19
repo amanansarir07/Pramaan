@@ -3,9 +3,18 @@ export interface RegistrationInput {
   schoolName: string
   grade: string
   academicYear: string
+  studentId?: string
+  symbolNumber?: string
+  nepaliName?: string
+  previousSchool?: string
+  dateOfBirth?: string
+  dateCalendar?: string
+  guardianNames?: string
+  phone?: string
 }
 
 export interface Registration extends RegistrationInput {
+  importSource?: { batchId: string; sheet: string; row: number }
   id: string
   status: RegistrationStatus
 }

@@ -7,16 +7,24 @@ import { Alert, LoadError, LoadingState, StatusBadge } from '../components/Feedb
 import { api } from '../lib/api'
 import { useApiQuery } from '../lib/useApiQuery'
 import RegistrationDocuments from './RegistrationDocuments'
-import { VerificationFinding, type Finding, type Source } from './RegistrationVerification'
+import { ExtractionProgress, VerificationFinding, type Finding, type Source } from './RegistrationVerification'
 import { calendarLabels, fieldLabels } from './verificationLabels'
 import { documentError } from './documentUploads'
 import { registrationStatuses, type RegistrationStatus } from './registrations'
+import { useExtractionProgress, verificationSubmitted, type EvidenceProgress } from './verificationReadiness'
 import './review.css'
 
 interface ReviewFinding extends Finding {
   index: number
   mandatory: boolean
-  resolution: { actor: string; note: string; resolvedAt: string } | null
+  resolution: { actor: string; note: string; resolvedAt: string; decision: FieldDecision | null } | null
+}
+
+interface FieldDecision {
+  field: keyof typeof fieldLabels
+  value?: string
+  calendar?: keyof typeof calendarLabels
+  source?: string
 }
 
 interface AuditEntry {
@@ -31,8 +39,9 @@ interface AuditEntry {
 }
 
 interface Workspace {
+  studentReviewPending: boolean
   status: RegistrationStatus
-  documents: { total: number; completed: number }
+  documents: EvidenceProgress
   extracted: {
     name: string
     documentId: string
@@ -42,6 +51,8 @@ interface Workspace {
   report: { version: string; stale: boolean; checkedAt: string; ai: string; findings: ReviewFinding[] } | null
   summary: { checked: number; resolved: number; unresolved: number; insufficient: number }
   history: AuditEntry[]
+  verificationHistory: { version: string; checkedAt: string }[]
+  approval: { fields: FieldDecision[] } | null
 }
 
 const actions = {
@@ -57,6 +68,7 @@ const eventLabels: Record<string, string> = {
   registration_created: 'Registration created',
   registration_updated: 'Student information updated',
   document_uploaded: 'Document uploaded',
+  document_assigned: 'Document assigned from queue',
   document_deleted: 'Document removed',
   extraction_completed: 'Extraction completed',
   extraction_failed: 'Extraction failed',
@@ -65,23 +77,45 @@ const eventLabels: Record<string, string> = {
   verification_run: 'Verification run saved',
   finding_resolved: 'Discrepancy resolved',
   review_note: 'Review note added',
+  student_invited: 'Student invitation issued',
+  student_invitation_revoked: 'Student invitation revoked',
+  student_confirmed: 'Student confirmed registration',
+  student_correction_requested: 'Student requested corrections',
+  student_correction_reviewed: 'Student correction reviewed',
+  student_correction_returned: 'Student correction returned',
 }
 
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 type Action = keyof typeof actions
 type Decision = { action: Action; findingIndex?: number }
+type Choice = { kind: 'keep' | 'acknowledge' | 'reuse' } | { kind: 'evidence'; sourceIndex: number; valueIndex: number }
 
-function DecisionForm({ decision, subject, busy, failure, onSave, onCancel }: {
+function DecisionForm({ decision, finding, reusableValue, busy, failure, onSave, onCancel }: {
   decision: Decision
-  subject?: string
+  finding?: ReviewFinding
+  reusableValue?: string
   busy: boolean
   failure: string
-  onSave: (note: string) => void
+  onSave: (note: string, choice?: Choice) => void
   onCancel: () => void
 }) {
   const firstInput = useRef<HTMLTextAreaElement>(null)
   const [noteError, setNoteError] = useState('')
   const noteRequired = decision.action === 'request-corrections' || decision.action === 'resolve' || decision.action === 'note'
+  const gap = finding?.status === 'Insufficient information'
+  const options: { label: string; choice: Choice }[] = []
+  if (finding && !gap) {
+    if (reusableValue) options.push({ label: `Use the value already chosen · ${reusableValue}`, choice: { kind: 'reuse' } })
+    if (finding.sources.some(source => source.origin === 'Registration form') || finding.field === 'studentName' || finding.field === 'schoolName') {
+      options.push({ label: 'Keep the registration value', choice: { kind: 'keep' } })
+    }
+    finding.sources.forEach((source, sourceIndex) => source.values.forEach((value, valueIndex) => {
+      options.push({
+        label: `${value.value}${value.calendar ? ` · ${calendarLabels[value.calendar]}` : ''} · ${source.name}`,
+        choice: { kind: 'evidence', sourceIndex, valueIndex },
+      })
+    }))
+  }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -93,16 +127,32 @@ function DecisionForm({ decision, subject, busy, failure, onSave, onCancel }: {
       firstInput.current?.focus()
       return
     }
-    onSave(note)
+    const selection = data.get('acceptedValue')
+    const choice = gap ? { kind: 'acknowledge' } as const
+      : typeof selection === 'string' && selection !== '' ? options[Number(selection)]?.choice : undefined
+    if (finding && !choice) {
+      event.currentTarget.querySelector<HTMLSelectElement>('select')?.reportValidity()
+      return
+    }
+    onSave(note, choice)
   }
 
   return (
-    <Dialog title={actions[decision.action]} description={subject
+    <Dialog title={gap ? 'Acknowledge evidence gap' : actions[decision.action]} description={(finding ? `${fieldLabels[finding.field]} · ${finding.status}` : undefined)
       ?? (decision.action === 'approve' ? 'Approval locks the documents and extracted fields.' : undefined)}
       busy={busy} onDismiss={onCancel}>
     <form className="review-decision" aria-label={actions[decision.action]} onSubmit={submit} noValidate>
       <fieldset disabled={busy}>
         {failure && <Alert>{failure}</Alert>}
+        {gap && <p>Explain why approval can proceed with this evidence gap.</p>}
+        {finding && !gap && (
+          <Field htmlFor="accepted-value" label="Accepted value">
+            <select id="accepted-value" name="acceptedValue" required defaultValue="">
+              <option value="">Choose a value</option>
+              {options.map(({ label }, index) => <option key={index} value={index}>{label}</option>)}
+            </select>
+          </Field>
+        )}
         <Field htmlFor="review-note" label={noteRequired ? 'Review note' : 'Review note (optional)'} error={noteError}>
           <textarea id="review-note" name="note" ref={firstInput} rows={4} maxLength={1500} required={noteRequired}
             aria-invalid={Boolean(noteError)} aria-describedby={noteError ? 'review-note-error' : undefined}
@@ -120,6 +170,36 @@ function DecisionForm({ decision, subject, busy, failure, onSave, onCancel }: {
   )
 }
 
+function SavedResolution({ resolution }: { resolution: NonNullable<ReviewFinding['resolution']> }) {
+  const { actor, resolvedAt, note, decision } = resolution
+  return (
+    <div className="review-resolution">
+      <strong>{decision?.value ? `Accepted value · ${decision.value}`
+        : decision ? 'Evidence gap acknowledged' : 'Legacy review note'}</strong>
+      <span>{[decision?.source, decision?.calendar && calendarLabels[decision.calendar], actor,
+        dateTime.format(new Date(resolvedAt))].filter(Boolean).join(' · ')}</span>
+      <p>{note}</p>
+    </div>
+  )
+}
+
+function HistoricalReport({ registrationId, version }: { registrationId: string; version: string }) {
+  const { query, reload } = useApiQuery<{ findings: ReviewFinding[] }>(
+    `/registrations/${encodeURIComponent(registrationId)}/verification/history/${encodeURIComponent(version)}`,
+  )
+  if (query.status === 'loading') return <LoadingState>Loading saved verification…</LoadingState>
+  if (query.status === 'error') return <LoadError message="Could not open the saved verification." onRetry={reload} />
+  return (
+    <ul>
+      {query.data.findings.map((finding) => (
+        <VerificationFinding key={finding.index} finding={finding} registrationId={registrationId}>
+          {finding.resolution && <SavedResolution resolution={finding.resolution} />}
+        </VerificationFinding>
+      ))}
+    </ul>
+  )
+}
+
 export default function RegistrationReview({ registrationId, onStatusChange, focusSummary }: {
   registrationId: string
   onStatusChange?: (status: RegistrationStatus) => void
@@ -134,8 +214,13 @@ export default function RegistrationReview({ registrationId, onStatusChange, foc
   const [running, setRunning] = useState(false)
   const [failure, setFailure] = useState('')
   const [notice, setNotice] = useState('')
+  const [historyVersion, setHistoryVersion] = useState<string>()
   const workspace = updated ?? (query.status === 'ready' ? query.data : undefined)
   const currentStatus = workspace?.status
+  const evidenceReady = Boolean(workspace?.documents.total && workspace.documents.total === workspace.documents.completed)
+  const submitted = Boolean(currentStatus && verificationSubmitted(currentStatus))
+  const awaitingComparison = currentStatus === 'Verification pending' || workspace?.report?.stale
+  useExtractionProgress(`${path}/review`, submitted && Boolean(!evidenceReady || awaitingComparison) && !decision && !busy && !running, setUpdated)
   const summaryHeading = useRef<HTMLHeadingElement>(null)
   const ready = Boolean(workspace)
   useEffect(() => {
@@ -161,18 +246,18 @@ export default function RegistrationReview({ registrationId, onStatusChange, foc
     setDecision(next)
   }
 
-  async function save(note: string) {
+  async function save(note: string, choice?: Choice) {
     if (!workspace || !decision || busy) return
     setBusy(true)
     setFailure('')
     try {
       const result = await api.post<Workspace>(`${path}/review/actions`, {
-        ...decision, note, reportVersion: workspace.report?.version,
+        ...decision, note, choice, reportVersion: workspace.report?.version,
       })
       setUpdated(result)
       setDecision(undefined)
       setNotice(decision.action === 'approve' ? 'Registration approved.'
-        : decision.action === 'resolve' ? 'Discrepancy resolved.' : 'Review action recorded.')
+        : decision.action === 'resolve' ? 'Field decision saved.' : 'Review action recorded.')
     } catch (error) {
       setFailure(documentError(error, 'Could not save the review action.'))
     } finally {
@@ -205,15 +290,17 @@ export default function RegistrationReview({ registrationId, onStatusChange, foc
   const approved = status === 'Approved'
   const reviewer = user.role === 'Reviewer'
   const canDecide = reviewer && status === 'Under review' && current
-  const canRun = reviewer && (status === 'Verification pending' || status === 'Under review')
+  const canRun = reviewer && submitted
   const locked = busy || running
   const selectedFinding = report?.findings.find(({ index }) => index === decision?.findingIndex)
+  const reusableValue = report?.findings.find((finding) => finding.index !== selectedFinding?.index
+    && finding.field === selectedFinding?.field && finding.resolution?.decision?.value)?.resolution?.decision?.value
   const openFindings = report?.findings.filter(({ mandatory }) => mandatory)
     .sort((left, right) => Number(Boolean(left.resolution)) - Number(Boolean(right.resolution))) ?? []
   const renderDecision = () => decision && (
     <DecisionForm key={`${decision.action}-${decision.findingIndex ?? ''}`} decision={decision}
-      subject={selectedFinding ? `${fieldLabels[selectedFinding.field]} · ${selectedFinding.status}` : undefined}
-      busy={busy} failure={failure} onSave={(note) => { void save(note) }} onCancel={() => select(undefined)} />
+      finding={selectedFinding} reusableValue={reusableValue}
+      busy={busy} failure={failure} onSave={(note, choice) => { void save(note, choice) }} onCancel={() => select(undefined)} />
   )
 
   return (
@@ -229,28 +316,29 @@ export default function RegistrationReview({ registrationId, onStatusChange, foc
           ))}
         </ol>
         <dl className="review-summary-values">
-          <div><dt>Extraction completed</dt><dd>{workspace.documents.completed} of {workspace.documents.total} documents</dd></div>
           <div><dt>Comparisons checked</dt><dd>{report ? summary.checked : 'Awaiting verification'}</dd></div>
           <div><dt>Requiring resolution</dt><dd>{report ? summary.unresolved : 'Awaiting verification'}</dd></div>
           <div><dt>Resolved by reviewers</dt><dd>{report ? summary.resolved : 'Awaiting verification'}</dd></div>
           <div><dt>Insufficient information</dt><dd>{report ? summary.insufficient : 'Awaiting verification'}</dd></div>
         </dl>
+        <ExtractionProgress documents={workspace.documents} registrationId={registrationId} />
         <p className="muted">
           {status === 'Draft' && 'Upload supporting documents to begin.'}
           {status === 'Documents uploaded' && 'Submit the registration for verification.'}
-          {status === 'Verification pending' && 'Wait for extraction to complete, then run verification to open human review.'}
+          {status === 'Verification pending' && 'Pramaan compares the documents after extraction completes.'}
           {status === 'Corrections required' && 'Update the documents or extracted fields, then resubmit for verification.'}
           {status === 'Under review' && (summary.unresolved > 0
-            ? 'Resolve the mandatory discrepancies before approving.' : 'Record your approval decision when the review is complete.')}
+            ? 'Resolve discrepancies and acknowledge evidence gaps before approving.' : 'Record your approval decision when the review is complete.')}
           {approved && 'A human reviewer approved this registration in the local demonstration workflow.'}
         </p>
+        {workspace.studentReviewPending && <Alert tone="warning">Review the student correction or receive a new response before approving.</Alert>}
         {report?.stale && <Alert tone="warning">Evidence changed. Run verification again before resolving findings.</Alert>}
         {notice && <Alert tone="success">{notice}</Alert>}
         {failure && !decision && <Alert>{failure}</Alert>}
         <div className="review-actions">
           <Button variant="quiet" disabled={locked} onClick={() => { setFailure(''); void refresh() }}>Refresh review</Button>
           {reviewer && <Button disabled={locked} aria-haspopup="dialog" onClick={() => select({ action: 'note' })}>Add review note</Button>}
-          {canRun && <Button variant={status === 'Verification pending' ? 'primary' : 'secondary'} disabled={busy} busy={running} onClick={() => void runVerification()}>
+          {canRun && <Button variant={status === 'Verification pending' ? 'primary' : 'secondary'} disabled={busy || !evidenceReady} busy={running} onClick={() => void runVerification()}>
             {running ? 'Comparing…' : 'Run verification'}
           </Button>}
           {!reviewer && (status === 'Documents uploaded' || status === 'Corrections required') && (
@@ -262,11 +350,24 @@ export default function RegistrationReview({ registrationId, onStatusChange, foc
           {canRun && <Button aria-haspopup="dialog" disabled={locked}
             onClick={() => select({ action: 'request-corrections' })}>Request corrections</Button>}
           {reviewer && status === 'Under review' && (
-            <Button variant="primary" aria-haspopup="dialog" disabled={locked || !current || summary.unresolved > 0}
+            <Button variant="primary" aria-haspopup="dialog" disabled={locked || !current || !evidenceReady || summary.unresolved > 0 || workspace.studentReviewPending}
               onClick={() => select({ action: 'approve' })}>Approve registration</Button>
           )}
         </div>
       </section>
+
+      {workspace.approval && (
+        <section className="panel review-panel" aria-labelledby="approved-values">
+          <h2 id="approved-values">Approved values</h2>
+          <dl className="review-summary-values">
+            {workspace.approval.fields.map(({ field, value, calendar, source }) => (
+              <div key={field}><dt>{fieldLabels[field]}</dt><dd>{value}
+                {calendar && <small> · {calendarLabels[calendar]}</small>}
+                {source && <small> · {source}</small>}</dd></div>
+            ))}
+          </dl>
+        </section>
+      )}
 
       <RegistrationDocuments registrationId={registrationId} readOnly={approved || reviewer} onDocumentsChanged={() => void refresh()} />
 
@@ -304,19 +405,17 @@ export default function RegistrationReview({ registrationId, onStatusChange, foc
         </div>
         {!report ? <p className="muted verification-empty">Findings appear after verification runs.</p> : (
           <>
-            {!report.findings.some((finding) => finding.mandatory) && <p className="muted verification-empty">No mandatory discrepancies were flagged.</p>}
+            {!openFindings.length && <p className="muted verification-empty">No discrepancies or evidence gaps were flagged.</p>}
             <ul>
               {openFindings.map((finding) => (
                 <VerificationFinding key={finding.index} finding={finding} registrationId={registrationId}>
-                  {finding.resolution ? (
-                    <div className="review-resolution">
-                      <strong>Human resolution{report.stale ? ' on prior evidence' : ''}</strong>
-                      <span>{finding.resolution.actor} · {dateTime.format(new Date(finding.resolution.resolvedAt))}</span>
-                      <p>{finding.resolution.note}</p>
-                    </div>
-                  ) : canDecide && (
+                  {finding.resolution && <SavedResolution resolution={finding.resolution} />}
+                  {canDecide && (
                     <Button className="review-resolve" disabled={locked} aria-haspopup="dialog"
-                      onClick={() => select({ action: 'resolve', findingIndex: finding.index })}>Resolve discrepancy</Button>
+                      onClick={() => select({ action: 'resolve', findingIndex: finding.index })}>
+                      {finding.resolution?.decision ? 'Revise decision' : finding.status === 'Insufficient information'
+                        ? 'Acknowledge gap' : 'Resolve discrepancy'}
+                    </Button>
                   )}
                 </VerificationFinding>
               ))}
@@ -347,6 +446,21 @@ export default function RegistrationReview({ registrationId, onStatusChange, foc
             </li>
           ))}
         </ol>
+        {workspace.verificationHistory.length > 0 && (
+          <>
+            <Field htmlFor="saved-verification" label="Saved verification reports">
+              <select id="saved-verification" value={historyVersion ?? ''} onChange={(event) => setHistoryVersion(event.target.value || undefined)}>
+                <option value="">Choose a saved report</option>
+                {workspace.verificationHistory.map(({ version, checkedAt }, index) => (
+                  <option key={version} value={version}>
+                    {dateTime.format(new Date(checkedAt))} · Run {workspace.verificationHistory.length - index}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            {historyVersion && <HistoricalReport key={historyVersion} registrationId={registrationId} version={historyVersion} />}
+          </>
+        )}
       </section>
       {renderDecision()}
     </>
