@@ -6,7 +6,7 @@ const { test } = require('node:test')
 const { class10Records } = require('../../scripts/class10-fixtures.cjs')
 const { buildGrade12Workbook } = require('../../scripts/grade12-workbook.cjs')
 const { apiClient, createDemoAccounts, signIn, uploadForm } = require('../../scripts/demo-workflow.cjs')
-const { documentsFor, scenarios, pdf } = require('../../scripts/demo-fixtures.cjs')
+const { documentsFor, scenarios } = require('../../scripts/demo-fixtures.cjs')
 const { createApp } = require('../dist/app.js')
 const { migrateDatabase } = require('../dist/database/migrations.js')
 const { loadDocumentCategories } = require('../dist/documents/categories.js')
@@ -95,21 +95,18 @@ test('Class 10 baseline compares the 20 Grade 12 rows before human approval', as
       const headers = { Authorization: `Bearer ${invite.token}` }
       const student = await fetch(base + '/api/student-review', { headers })
       assert.deepEqual((await student.json()).flaggedFields, ['dateOfBirth'])
-      const correction = { mode: 'correct', changes: { dateOfBirth: reference.dateOfBirth }, note: 'See the attached Grade 10 record.' }
-      const proof = pdf(['FICTIONAL RECORD', `Student name: ${reference.studentName}`, `Date of birth: ${reference.dateOfBirth} (AD)`])
+      const correction = { mode: 'correct', changes: { dateOfBirth: reference.dateOfBirth }, note: 'I checked my Grade 10 record.' }
       const form = new FormData()
       form.set('response', JSON.stringify(correction))
-      assert.equal((await fetch(base + '/api/student-review', { method: 'POST', headers, body: form })).status, 400)
-      form.set('file', new Blob([proof], { type: 'application/pdf' }), '012001-class10-record.pdf')
       assert.equal((await fetch(base + '/api/student-review', { method: 'POST', headers, body: form })).status, 201)
       assert.equal((await api('/registrations/workspace?class10=responses')).total, 1)
       assert.equal((await api('/registrations/workspace?class10=flagged')).items.some(row => row.id === registration.id), true)
       assert.equal((await registrations.findById(registration.id)).dateOfBirth, '2009-01-21')
       const response = await api(staff)
       const submitted = response.invitations[0]
-      assert.ok(submitted.fileId)
+      assert.equal(submitted.fileId, null)
       await api(`${staff}/${submitted.id}/decision`, { method: 'POST', status: 204,
-        data: { evidenceVersion: response.evidenceVersion, choices: { dateOfBirth: 'accept' }, note: 'Confirmed the provided proof.' } })
+        data: { evidenceVersion: response.evidenceVersion, choices: { dateOfBirth: 'accept' }, note: 'Compared the proposed date with the Grade 10 record.' } })
       await worker.runOnce()
       result = await api(path)
       assert.equal(result.summary.unresolved, 0)

@@ -291,10 +291,6 @@ export function studentReviewRouters(database: DatabaseSync, repository: Registr
       return
     }
     if (mode === 'correct') {
-      if (flaggedFields(record).length && !attachment) {
-        response.status(400).json({ error: 'Attach a supporting document so your school can verify the correction.' })
-        return
-      }
       for (const key of editable) {
         if (!Object.hasOwn(data.changes ?? {}, key)) continue
         const value: unknown = data.changes[key]

@@ -66,7 +66,6 @@ export default function StudentConfirmation({ token }: { token: string }) {
   const needsReview = editable.filter(name => requested.has(name))
   const otherFields = editable.filter(name => !requested.has(name))
   const focused = needsReview.length > 0
-  const proofRequired = Boolean(record?.flaggedFields?.length)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -133,14 +132,14 @@ export default function StudentConfirmation({ token }: { token: string }) {
         <form className="import-workspace" onSubmit={submit}>
           {correcting ? <>
             <h2 id="student-action-title">{focused ? 'Details to check' : 'Request corrections'}</h2>
-            <p>{proofRequired ? 'Check the fields below against your Grade 10 record and attach proof for any correction.'
+            <p>{record.flaggedFields?.length ? 'Check the fields below against your Grade 10 record and enter any corrections.'
               : 'Enter the corrected values and explain what changed.'}</p>
             <CorrectionFields names={focused ? needsReview : editable} values={record.values} disabled={busy} />
             <label>Reason for correction <small lang="ne">के सच्याउनुपर्छ लेख्नुहोस्</small>
               <textarea name="note" maxLength={1500} rows={2} required disabled={busy} />
             </label>
-            <label>Supporting proof <small>PDF or image up to 5 MB {proofRequired ? '(required)' : '(optional)'}</small>
-              <input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png" required={proofRequired} disabled={busy} />
+            <label>Supporting proof (optional) <small>PDF or image up to 5 MB</small>
+              <input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png" disabled={busy} />
             </label>
             {focused && otherFields.length > 0 && <details className="student-other-details">
               <summary>Edit another field</summary>
