@@ -178,7 +178,10 @@ export function RegistrationDetails({ id, search }: { id: string; search?: strin
   const params = new URLSearchParams(search)
   const directlyOpenStudent = params.get('section') === 'student'
   const directlyOpenReview = params.get('section') === 'review'
+  const focused = directlyOpenStudent || directlyOpenReview
   const back = readRegistrationFilters(params.get('from') ?? '')
+  const reviewBase = `#registrations/${encodeURIComponent(id)}`
+  const reviewParams = (section: 'review' | 'student') => `${reviewBase}?${new URLSearchParams({ section, from: registrationParams(back) })}`
   const canEdit = canWorkAs(user, 'Registration Officer')
     && (status === 'Draft' || status === 'Documents uploaded' || status === 'Corrections required')
 
@@ -186,6 +189,26 @@ export function RegistrationDetails({ id, search }: { id: string; search?: strin
     if (directlyOpenStudent && query.status === 'ready') document.getElementById('student-invitations')?.focus()
     else if (!directlyOpenReview && !directlyOpenStudent) heading.current?.focus()
   }, [directlyOpenReview, directlyOpenStudent, query.status])
+
+  if (focused) {
+    return <>
+      <nav className="record-breadcrumb" aria-label="Breadcrumb">
+        <a href={registrationsHref(back)}>{back.class10 === 'flagged' ? 'Flagged students' : 'Registrations'}</a>
+      </nav>
+      <div className="page-heading registration-page-heading">
+        <div><h1 ref={heading} tabIndex={-1}>{query.status === 'ready' ? query.data.studentFullName : 'Student record'}</h1>
+          {query.status === 'ready' && <p className="muted">{[query.data.studentId, query.data.schoolName].filter(Boolean).join(' · ')}</p>}
+        </div>
+        {query.status === 'ready' && <ButtonLink href={reviewBase}>Full record</ButtonLink>}
+      </div>
+      {query.status === 'loading' && <LoadingState>Loading student record…</LoadingState>}
+      {query.status === 'error' && <LoadError message="Could not load this registration." onRetry={reload} />}
+      {query.status === 'ready' && (directlyOpenStudent
+        ? <StudentInvitations id={id} canInvite={canWorkAs(user, 'Registration Officer') && query.data.status !== 'Approved'}
+            phoneAvailable={!!query.data.phone} focusedReviewHref={reviewParams('review')} reviewed={() => reload()} />
+        : <RegistrationReview registrationId={id} focusSummary studentResponseHref={reviewParams('student')} />)}
+    </>
+  }
 
   return (
     <>
@@ -252,7 +275,7 @@ export function RegistrationDetails({ id, search }: { id: string; search?: strin
       {query.status === 'ready' && (
         <>
           <StudentInvitations key={query.data.id} id={query.data.id} canInvite={canWorkAs(user, 'Registration Officer') && (workflowStatus ?? query.data.status) !== 'Approved'} phoneAvailable={!!query.data.phone} reviewed={() => { reload(); setReviewRevision(value => value + 1) }} />
-          <RegistrationReview key={reviewRevision} registrationId={query.data.id} onStatusChange={setWorkflowStatus} focusSummary={directlyOpenReview} />
+          <RegistrationReview key={reviewRevision} registrationId={query.data.id} onStatusChange={setWorkflowStatus} />
         </>
       )}
     </>

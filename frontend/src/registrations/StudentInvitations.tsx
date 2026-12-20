@@ -20,7 +20,9 @@ interface Invitation {
   response?: { mode: string; receipt: string; note: string; original: Record<string, string>; changes: Record<string, string> }
 }
 
-export default function StudentInvitations({ id, canInvite, phoneAvailable, reviewed }: { id: string; canInvite: boolean; phoneAvailable: boolean; reviewed: () => void }) {
+export default function StudentInvitations({ id, canInvite, phoneAvailable, reviewed, focusedReviewHref }: {
+  id: string; canInvite: boolean; phoneAvailable: boolean; reviewed: () => void; focusedReviewHref?: string
+}) {
   const path = '/registrations/' + encodeURIComponent(id) + '/student-review'
   const { query, reload } = useApiQuery<{ smsAvailable: boolean; canDecide: boolean; evidenceVersion: string; importOriginal: Record<string, string> | null; invitations: Invitation[] }>(path)
   const [link, setLink] = useState('')
@@ -84,7 +86,10 @@ export default function StudentInvitations({ id, canInvite, phoneAvailable, revi
   }
 
   return <section className="panel inbox-panel" aria-labelledby="student-invitations">
-    <h2 id="student-invitations" tabIndex={-1}>Student response</h2>
+    <div className="review-heading">
+      <h2 id="student-invitations" tabIndex={-1}>Student response</h2>
+      {focusedReviewHref && <ButtonLink href={focusedReviewHref}>Review flagged details</ButtonLink>}
+    </div>
     <div className="inbox-review">
       {query.status === 'loading' && <LoadingState>Loading invitations...</LoadingState>}
       {query.status === 'error' && <LoadError message="Could not load student invitations." onRetry={reload} />}
@@ -109,7 +114,7 @@ export default function StudentInvitations({ id, canInvite, phoneAvailable, revi
         </div>
       </div>}
       {query.status === 'ready' && !query.data.invitations.length && <p>No student invitations yet.</p>}
-      {query.status === 'ready' && query.data.importOriginal && <details>
+      {!focusedReviewHref && query.status === 'ready' && query.data.importOriginal && <details>
         <summary>Original spreadsheet values</summary>
         <dl className="record-data">
           {Object.entries(query.data.importOriginal).filter(([field]) => field !== 'phone').map(([field, value]) => <div key={field}>
@@ -140,7 +145,7 @@ export default function StudentInvitations({ id, canInvite, phoneAvailable, revi
                 {studentLabels[field]?.[0] ?? field} / {decision === 'accept' ? 'Accepted' : decision === 'return' ? 'Returned' : 'Rejected'}
               </li>)}</ul>
               <p>{item.decision.note}</p>
-              {query.data.canDecide && <ButtonLink href={`#registrations/${encodeURIComponent(id)}?section=review`}>Go to approval review</ButtonLink>}
+              {query.data.canDecide && <ButtonLink href={focusedReviewHref ?? `#registrations/${encodeURIComponent(id)}?section=review`}>Go to approval review</ButtonLink>}
             </div> : query.data.canDecide && <form className="import-workspace" onSubmit={event => void decide(event, item)}>
               <fieldset className="registration-fields" disabled={busy}>
                 {Object.keys(item.response.changes).map(field => <label key={field}>{studentLabels[field]?.[0] ?? field}

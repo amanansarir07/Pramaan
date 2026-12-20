@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { canWorkAs, useAuth } from '../auth/session'
-import { Button } from '../components/Button'
+import { Button, ButtonLink } from '../components/Button'
+import DataTable from '../components/DataTable'
 import Dialog from '../components/Dialog'
 import { Field } from '../components/Field'
 import { Alert, LoadError, LoadingState, StatusBadge } from '../components/Feedback'
@@ -42,6 +43,7 @@ interface AuditEntry {
 
 interface Workspace {
   studentReviewPending: boolean
+  initialClass10Findings?: Finding[]
   status: RegistrationStatus
   documents: EvidenceProgress
   extracted: {
@@ -107,13 +109,14 @@ function DecisionForm({ decision, finding, reusableValue, busy, failure, onSave,
   const gap = finding?.status === 'Insufficient information'
   const options: { label: string; choice: Choice }[] = []
   if (finding && !gap) {
+    const class10 = isClass10Comparison(finding)
     if (reusableValue) options.push({ label: `Use the value already chosen · ${reusableValue}`, choice: { kind: 'reuse' } })
-    if (finding.sources.some(source => source.origin === 'Registration form') || finding.field === 'studentName' || finding.field === 'schoolName') {
+    if (!class10 && (finding.sources.some(source => source.origin === 'Registration form') || finding.field === 'studentName' || finding.field === 'schoolName')) {
       options.push({ label: 'Keep the registration value', choice: { kind: 'keep' } })
     }
     finding.sources.forEach((source, sourceIndex) => source.values.forEach((value, valueIndex) => {
       options.push({
-        label: `${value.value}${value.calendar ? ` · ${calendarLabels[value.calendar]}` : ''} / ${source.name}${extractionLabel(value) ? ' / ' + extractionLabel(value) : ''}`,
+        label: `${value.value}${value.calendar ? ` · ${calendarLabels[value.calendar]}` : ''} / ${class10 ? (source.origin === 'Class 10 record' ? 'Grade 10 reference' : 'Grade 12 registration') : source.name}${extractionLabel(value) ? ' / ' + extractionLabel(value) : ''}`,
         choice: { kind: 'evidence', sourceIndex, valueIndex },
       })
     }))
@@ -185,6 +188,16 @@ function SavedResolution({ resolution }: { resolution: NonNullable<ReviewFinding
   )
 }
 
+function isClass10Comparison(finding: Finding) {
+  return finding.sources.some(source => source.origin === 'Class 10 record')
+    && finding.sources.some(source => source.origin === 'Registration form')
+}
+
+function comparisonValue(finding: Finding, origin: string) {
+  const values = finding.sources.find(source => source.origin === origin)?.values ?? []
+  return values.length ? values.map(value => [value.value, value.calendar && calendarLabels[value.calendar]].filter(Boolean).join(' · ')).join(', ') : 'Missing'
+}
+
 function HistoricalReport({ registrationId, version }: { registrationId: string; version: string }) {
   const { query, reload } = useApiQuery<{ findings: ReviewFinding[] }>(
     `/registrations/${encodeURIComponent(registrationId)}/verification/history/${encodeURIComponent(version)}`,
@@ -202,10 +215,11 @@ function HistoricalReport({ registrationId, version }: { registrationId: string;
   )
 }
 
-export default function RegistrationReview({ registrationId, onStatusChange, focusSummary }: {
+export default function RegistrationReview({ registrationId, onStatusChange, focusSummary, studentResponseHref }: {
   registrationId: string
   onStatusChange?: (status: RegistrationStatus) => void
   focusSummary?: boolean
+  studentResponseHref?: string
 }) {
   const { user } = useAuth()
   const path = `/registrations/${encodeURIComponent(registrationId)}`
@@ -305,6 +319,71 @@ export default function RegistrationReview({ registrationId, onStatusChange, foc
       finding={selectedFinding} reusableValue={reusableValue}
       busy={busy} failure={failure} onSave={(note, choice) => { void save(note, choice) }} onCancel={() => select(undefined)} />
   )
+
+  if (focusSummary && (workspace.documents.class10 === 'matched' || workspace.initialClass10Findings?.length)) {
+    const currentComparisons = openFindings.filter(isClass10Comparison)
+    const comparisons = new Map((workspace.initialClass10Findings ?? []).map(finding => [finding.field, finding]))
+    for (const finding of currentComparisons) {
+      if (!comparisons.has(finding.field)) comparisons.set(finding.field, finding)
+    }
+    const otherFindings = openFindings.filter(finding => !isClass10Comparison(finding))
+    const canApprove = reviewer && status === 'Under review' && current && evidenceReady && !summary.unresolved && !workspace.studentReviewPending
+    return (
+      <section className="panel review-panel focused-review" aria-labelledby="review-summary">
+        <div className="review-heading">
+          <h2 id="review-summary" tabIndex={-1} ref={summaryHeading}>Review flagged details</h2>
+          <StatusBadge value={status} announce />
+        </div>
+        {workspace.studentReviewPending && <Alert tone="warning">Review the student’s submitted correction before approving.</Alert>}
+        {report?.stale && <Alert tone="warning">The record changed. Recheck the values before deciding.</Alert>}
+        {notice && <Alert tone="success">{notice}</Alert>}
+        {failure && !decision && <Alert>{failure}</Alert>}
+        {comparisons.size > 0 ? (
+          <DataTable titleId="review-summary" regionLabel="Flagged field comparison" className="review-comparison">
+            <thead><tr><th scope="col">Field</th><th scope="col">Grade 10 reference record</th>
+              <th scope="col">Grade 12 submitted record</th><th scope="col">Review</th></tr></thead>
+            <tbody>{[...comparisons].map(([field, original]) => {
+              const finding = currentComparisons.find(comparison => comparison.field === field)
+              const final = workspace.approval?.fields.find(item => item.field === field)
+              return <tr key={field}>
+                <th scope="row">{fieldLabels[field]}<small>{original.reason}</small></th>
+                <td>{comparisonValue(original, 'Class 10 record')}</td>
+                <td>{comparisonValue(original, 'Registration form')}</td>
+                <td>
+                  {final?.value && <strong>Approved: {final.value}{final.calendar && ` · ${calendarLabels[final.calendar]}`}</strong>}
+                  {!final && finding?.resolution?.decision?.value && <strong>Selected: {finding.resolution.decision.value}</strong>}
+                  {!finding && !final && <strong>Matches after correction</strong>}
+                  {finding && canDecide && <Button disabled={locked} aria-haspopup="dialog"
+                    onClick={() => select({ action: 'resolve', findingIndex: finding.index })}>
+                    {finding.resolution ? 'Change decision' : finding.status === 'Insufficient information' ? 'Review missing value' : 'Choose correct value'}
+                  </Button>}
+                </td>
+              </tr>
+            })}</tbody>
+          </DataTable>
+        ) : <p className="muted">{report ? 'No differences were flagged between the Grade 10 and Grade 12 records.' : 'The comparison will appear after verification.'}</p>}
+        {otherFindings.length > 0 && <details className="review-extra-findings" open={otherFindings.some(finding => !finding.resolution)}>
+          <summary>Other evidence to review ({otherFindings.length})</summary>
+          <ul>{otherFindings.map(finding => <VerificationFinding key={finding.index} finding={finding} registrationId={registrationId}>
+            {finding.resolution && <SavedResolution resolution={finding.resolution} />}
+            {canDecide && <Button disabled={locked} onClick={() => select({ action: 'resolve', findingIndex: finding.index })}>Review finding</Button>}
+          </VerificationFinding>)}</ul>
+        </details>}
+        <div className="review-actions focused-review-actions">
+          {studentResponseHref && <ButtonLink href={studentResponseHref} variant={workspace.studentReviewPending ? 'primary' : 'secondary'}>
+            {workspace.studentReviewPending ? 'Review student correction' : 'Student response'}
+          </ButtonLink>}
+          {canRun && (report?.stale || !report) && <Button disabled={!evidenceReady || locked} busy={running} onClick={() => void runVerification()}>Recheck values</Button>}
+          {officer && (status === 'Draft' || status === 'Documents uploaded' || status === 'Corrections required') && (
+            <Button disabled={locked || !hasEvidence(workspace.documents)} onClick={() => select({ action: 'submit' })}>Submit for verification</Button>
+          )}
+          {reviewer && status === 'Under review' && <Button variant="primary" disabled={!canApprove || locked} aria-haspopup="dialog"
+            onClick={() => select({ action: 'approve' })}>Approve registration</Button>}
+        </div>
+        {renderDecision()}
+      </section>
+    )
+  }
 
   return (
     <>

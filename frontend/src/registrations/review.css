@@ -6,6 +6,19 @@
   gap: 8px;
 }
 
+.focused-review {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.review-comparison { min-width: 560px; }
+.review-comparison :is(th, td) { vertical-align: top; }
+.review-comparison :is(th, td) small { display: block; margin-top: 4px; font-weight: 400; }
+.review-comparison td > button { margin-top: 6px; }
+.review-comparison td strong { display: block; }
+.focused-review-actions { justify-content: flex-end; margin-top: 0; }
+.review-extra-findings summary { cursor: pointer; }
+
 .review-stages {
   display: flex;
   flex-wrap: wrap;

@@ -26,6 +26,7 @@ export class VerificationRepository {
   private readonly insertHistory
   private readonly listHistory
   private readonly selectHistoricalReport
+  private readonly firstClass10Report
   private readonly class10
 
   constructor(database: DatabaseSync) {
@@ -66,6 +67,8 @@ export class VerificationRepository {
     this.selectHistoricalReport = database.prepare(`
       SELECT report_json AS reportJson FROM registration_verification_history WHERE registration_id = ? AND version = ?
     `)
+    this.firstClass10Report = database.prepare(`SELECT report_json AS reportJson FROM registration_verification_history
+      WHERE registration_id = ? AND report_json ->> '$.documents.class10' = 'matched' ORDER BY sequence LIMIT 1`)
   }
 
   snapshot(registration: Registration) {
@@ -174,5 +177,13 @@ export class VerificationRepository {
   historicalReport(registrationId: string, version: string) {
     const row = this.selectHistoricalReport.get(registrationId, version) as { reportJson: string } | undefined
     return row && JSON.parse(row.reportJson) as VerificationReport
+  }
+
+  initialClass10Findings(registrationId: string): VerificationReport['findings'] {
+    const row = this.firstClass10Report.get(registrationId) as { reportJson: string } | undefined
+    const report = row && JSON.parse(row.reportJson) as VerificationReport
+    return report ? report.findings.filter(finding => finding.status !== 'Match'
+      && finding.sources.some(source => source.origin === 'Class 10 record')
+      && finding.sources.some(source => source.origin === 'Registration form')) : []
   }
 }

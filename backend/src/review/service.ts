@@ -175,6 +175,7 @@ export class ReviewService {
       status: this.status(id),
       studentReviewPending: this.studentReviewPending(id),
       documents: snapshot.documents,
+      initialClass10Findings: snapshot.documents.class10 === 'matched' ? this.verification.initialClass10Findings(id) : undefined,
       extracted,
       report: saved ? { version: saved.version, stale, checkedAt: saved.report.checkedAt, ai: saved.report.ai, findings } : null,
       summary: {

@@ -24,10 +24,13 @@ const emptyQueue = {
   responses: 'No corrections to review', resolved: 'No resolved flags',
 }
 
-function detailHref(id: string, filters: RegistrationFilters) {
+function detailHref(id: string, filters: RegistrationFilters, section?: 'review' | 'student') {
   const from = registrationParams(filters)
   const base = `#registrations/${encodeURIComponent(id)}`
-  return from ? `${base}?${new URLSearchParams({ from })}` : base
+  const params = new URLSearchParams()
+  if (from) params.set('from', from)
+  if (section) params.set('section', section)
+  return params.size ? `${base}?${params}` : base
 }
 
 export default function RegistrationResults({ filters, checkDrafts, checking }: {
@@ -81,7 +84,8 @@ export default function RegistrationResults({ filters, checkDrafts, checking }: 
             {items.map((registration) => (
               <tr key={registration.id}>
                 <th scope="row">
-                  <a href={detailHref(registration.id, { ...filters, page })}>{registration.studentFullName}</a>
+                  <a href={detailHref(registration.id, { ...filters, page }, registration.class10 === 'flagged' || registration.class10 === 'responses'
+                    ? 'review' : undefined)}>{registration.studentFullName}</a>
                   <span className="registration-school">{registration.schoolName}{registration.studentId && ' / ' + registration.studentId}</span>
                   <span className="workspace-mobile-data">
                     Grade {registration.grade} · {registration.academicYear}
@@ -94,10 +98,10 @@ export default function RegistrationResults({ filters, checkDrafts, checking }: 
                 {class10Counts && <td>{registration.class10 ? <>
                   <strong>{registration.studentFollowUp || class10Labels[registration.class10]}</strong>
                   {registration.class10 === 'flagged' && <div className="class10-row-actions">
-                    <a href={`#registrations/${registration.id}?section=student`}>Student link</a>
-                    <a href={`#registrations/${registration.id}?section=review`}>Review flag</a>
+                    <a href={detailHref(registration.id, { ...filters, page }, 'student')}>Student link</a>
+                    <a href={detailHref(registration.id, { ...filters, page }, 'review')}>Review flag</a>
                   </div>}
-                  {registration.class10 === 'responses' && <a className="registration-school" href={`#registrations/${registration.id}?section=student`}>Review correction</a>}
+                  {registration.class10 === 'responses' && <a className="registration-school" href={detailHref(registration.id, { ...filters, page }, 'review')}>Review correction</a>}
                 </> : <span className="muted">Awaiting evidence</span>}</td>}
                 <td className="workspace-wide-column"><time dateTime={registration.createdAt}>{addedDate.format(new Date(registration.createdAt))}</time></td>
               </tr>

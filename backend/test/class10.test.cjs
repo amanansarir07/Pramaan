@@ -6,7 +6,7 @@ const { test } = require('node:test')
 const { class10Records } = require('../../scripts/class10-fixtures.cjs')
 const { buildGrade12Workbook } = require('../../scripts/grade12-workbook.cjs')
 const { apiClient, createDemoAccounts, signIn, uploadForm } = require('../../scripts/demo-workflow.cjs')
-const { documentsFor, scenarios } = require('../../scripts/demo-fixtures.cjs')
+const { documentsFor, scenarios, pdf } = require('../../scripts/demo-fixtures.cjs')
 const { createApp } = require('../dist/app.js')
 const { migrateDatabase } = require('../dist/database/migrations.js')
 const { loadDocumentCategories } = require('../dist/documents/categories.js')
@@ -69,7 +69,7 @@ test('Class 10 baseline compares the 20 Grade 12 rows before human approval', as
   const download = async () => readWorkbook(Buffer.from(await (await api('/registrations/submissions/export-approved')).arrayBuffer()))
   assert.equal((await download()).worksheets[0].rowCount - 1, 16)
   assert.deepEqual(await api('/registrations/imports/class10-check', { method: 'POST' }), { matched: 0, flagged: 0, unavailable: 0 })
-  const expected = { '012001': 'dateOfBirth', '012006': 'studentName', '012012': 'symbolNumber', '012018': 'guardianNames' }
+  const expected = { '012001': 'dateOfBirth', '012006': 'studentName', '012012': 'studentName', '012018': 'guardianNames' }
   const worker = followUpWorker(database, registrations, verification, review)
   for (const registration of await api('/registrations')) {
     const path = `/registrations/${registration.id}/review`
@@ -86,6 +86,7 @@ test('Class 10 baseline compares the 20 Grade 12 rows before human approval', as
     }
     assert.equal(registration.status, 'Under review')
     if (registration.studentId === '012001') {
+      const reference = class10Records[0].fields
       const staff = `/registrations/${registration.id}/student-review`
       const invite = await api(staff, { method: 'POST', status: 201, data: { delivery: 'local' } })
       assert.equal(invite.delivery, 'Local outbox')
@@ -94,16 +95,16 @@ test('Class 10 baseline compares the 20 Grade 12 rows before human approval', as
       const headers = { Authorization: `Bearer ${invite.token}` }
       const student = await fetch(base + '/api/student-review', { headers })
       assert.deepEqual((await student.json()).flaggedFields, ['dateOfBirth'])
-      const correction = { mode: 'correct', changes: { dateOfBirth: '2010-04-14' }, note: 'See the attached Class 10 record.' }
-      const proof = documentsFor(scenarios[0])[0]
+      const correction = { mode: 'correct', changes: { dateOfBirth: reference.dateOfBirth }, note: 'See the attached Grade 10 record.' }
+      const proof = pdf(['FICTIONAL RECORD', `Student name: ${reference.studentName}`, `Date of birth: ${reference.dateOfBirth} (AD)`])
       const form = new FormData()
       form.set('response', JSON.stringify(correction))
       assert.equal((await fetch(base + '/api/student-review', { method: 'POST', headers, body: form })).status, 400)
-      form.set('file', new Blob([proof.content], { type: proof.type }), proof.name)
+      form.set('file', new Blob([proof], { type: 'application/pdf' }), '012001-class10-record.pdf')
       assert.equal((await fetch(base + '/api/student-review', { method: 'POST', headers, body: form })).status, 201)
       assert.equal((await api('/registrations/workspace?class10=responses')).total, 1)
       assert.equal((await api('/registrations/workspace?class10=flagged')).items.some(row => row.id === registration.id), true)
-      assert.equal((await registrations.findById(registration.id)).dateOfBirth, '2010-04-15')
+      assert.equal((await registrations.findById(registration.id)).dateOfBirth, '2009-01-21')
       const response = await api(staff)
       const submitted = response.invitations[0]
       assert.ok(submitted.fileId)
@@ -112,6 +113,7 @@ test('Class 10 baseline compares the 20 Grade 12 rows before human approval', as
       await worker.runOnce()
       result = await api(path)
       assert.equal(result.summary.unresolved, 0)
+      assert.deepEqual(result.initialClass10Findings[0].sources.map(source => source.values[0].value), ['2009-01-21', '2009-01-12'])
       assert.equal((await api('/registrations/workspace?class10=responses')).total, 0)
       assert.equal((await api('/registrations/workspace?class10=flagged')).items.some(row => row.id === registration.id), true)
     }
@@ -128,18 +130,18 @@ test('Class 10 baseline compares the 20 Grade 12 rows before human approval', as
   const cohort = `?cohort=batch-${batch.batchId}`
   const submission = await api(`/registrations/submissions/check${cohort}`,
     { method: 'POST', status: 201, form: workbook() })
-  assert.deepEqual(submission.issues.map(issue => issue.cell).sort(), ['B7', 'F13', 'I2', 'K19'])
+  assert.deepEqual(submission.issues.map(issue => issue.cell).sort(), ['B13', 'B7', 'I2', 'K19'])
   const exported = await api(`/registrations/submissions/export${cohort}`)
   const rechecked = await api(`/registrations/submissions/check${cohort}`,
     { method: 'POST', status: 201, form: workbook(await exported.arrayBuffer()) })
   assert.equal(rechecked.passed, true)
   assert.equal(rechecked.matchedRows, 20)
-  assert.equal(historical.find('Seti Valley Academy', '012001').fields.dateOfBirth, '2067-01-01')
-  assert.equal((await api('/registrations')).find(record => record.studentId === '012001').dateOfBirth, '2010-04-14')
+  assert.equal(historical.find('Seti Valley Academy', '012001').fields.dateOfBirth, '2009-01-12')
+  assert.equal((await api('/registrations')).find(record => record.studentId === '012001').dateOfBirth, '2009-01-12')
   assert.equal((await api('/registrations/workspace?class10=resolved')).total, 4)
   const approvedSheet = (await download()).worksheets[0]
   assert.equal(approvedSheet.rowCount - 1, 20)
-  assert.equal(approvedSheet.getCell('I2').value, '2010-04-14')
+  assert.equal(approvedSheet.getCell('I2').value, '2009-01-12')
   const unmatched = await api('/registrations', { method: 'POST', status: 201,
     data: { studentId: '012001', studentFullName: 'Synthetic Other Sample', schoolName: 'Another school', grade: '12', academicYear: '2026' } })
   const unmatchedPath = `/registrations/${unmatched.id}/review`
