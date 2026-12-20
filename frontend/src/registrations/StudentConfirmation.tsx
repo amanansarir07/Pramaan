@@ -27,6 +27,26 @@ function FieldLabel({ name }: { name: string }) {
   return <>{studentLabels[name][0]} <small lang="ne">{studentLabels[name][1]}</small></>
 }
 
+function RegistrationValues({ names, values }: { names: string[]; values: StudentRecord['values'] }) {
+  return <dl className="registration-detail-fields record-data">
+    {names.map(name => <div key={name}>
+      <dt><FieldLabel name={name} /></dt>
+      <dd>{name === 'dateCalendar' ? calendarNames[values[name]] ?? '—' : values[name] || '—'}</dd>
+    </div>)}
+  </dl>
+}
+
+function CorrectionFields({ names, values, disabled }: { names: string[]; values: StudentRecord['values']; disabled: boolean }) {
+  return <fieldset className="registration-fields" disabled={disabled}>
+    {names.map(name => <label key={name}><FieldLabel name={name} />
+      {name === 'dateOfBirth' && <small>YYYY-MM-DD</small>}
+      {name === 'dateCalendar' ? <select name={name} defaultValue={values[name]}>
+        <option value="">Select calendar</option><option value="AD">AD / Gregorian (ईस्वी सन्)</option><option value="BS">BS / Bikram Sambat (विक्रम संवत्)</option>
+      </select> : <input name={name} defaultValue={values[name]} />}
+    </label>)}
+  </fieldset>
+}
+
 export default function StudentConfirmation({ token }: { token: string }) {
   const [record, setRecord] = useState<StudentRecord>()
   const [receipt, setReceipt] = useState('')
@@ -38,12 +58,21 @@ export default function StudentConfirmation({ token }: { token: string }) {
   }
   const [correcting, setCorrecting] = useState(false)
   const [busy, setBusy] = useState(false)
+  const requested = new Set([...(record?.flaggedFields ?? []), ...(record?.followUp?.fields ?? [])])
+  if (requested.has('dateOfBirth') || requested.has('dateCalendar')) {
+    requested.add('dateOfBirth')
+    requested.add('dateCalendar')
+  }
+  const needsReview = editable.filter(name => requested.has(name))
+  const otherFields = editable.filter(name => !requested.has(name))
+  const focused = needsReview.length > 0
+  const proofRequired = Boolean(record?.flaggedFields?.length)
 
   useEffect(() => {
     const controller = new AbortController()
     studentRequest<StudentRecord>(token, { signal: controller.signal }).then(data => {
       setRecord(data)
-      setCorrecting(Boolean(data.flaggedFields?.length))
+      setCorrecting(Boolean(data.flaggedFields?.length || data.followUp?.fields.length))
     }).catch(failure => {
       if (!controller.signal.aborted) reportError(failure)
     })
@@ -56,7 +85,10 @@ export default function StudentConfirmation({ token }: { token: string }) {
     const values = new FormData(event.currentTarget)
     const file = values.get('file')
     const body = new FormData()
-    const changes = Object.fromEntries(editable.map(key => [key, values.get(key)]))
+    const changes = Object.fromEntries(editable.flatMap(key => {
+      const value = values.get(key)
+      return typeof value === 'string' ? [[key, value]] : []
+    }))
     body.set('response', JSON.stringify({ mode: correcting ? 'correct' : 'confirm', changes, note: values.get('note') }))
     if (file instanceof File && file.size) body.set('file', file)
     setBusy(true)
@@ -88,58 +120,50 @@ export default function StudentConfirmation({ token }: { token: string }) {
       <p lang="ne">तपाईंको जवाफ प्राप्त भयो।</p>
       <p>{correcting ? 'Your school will review the proposed changes.' : 'Your school has received your confirmation.'}</p>
       <p>Receipt number · <code>{receipt}</code></p>
-    </section> : record ? <>
-      <section className="panel inbox-panel">
-        <h2>Registration details <small lang="ne">दर्ता विवरण</small></h2>
-        <p>Respond by {new Date(record.expiresAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}.</p>
-        {!!record.flaggedFields?.length && <Alert tone="warning">
-          <strong>Check these details against your Class 10 record</strong>
-          <ul>{record.flaggedFields.map(field => <li key={field}>{studentLabels[field]?.[0] ?? field}</li>)}</ul>
-        </Alert>}
+    </section> : record ? (
+      <section className="panel inbox-panel student-response-panel" aria-labelledby="student-action-title">
+        <div className="student-response-meta">
+          <strong>{record.values.studentFullName}{record.values.studentId && ` · ${record.values.studentId}`}</strong>
+          <p className="muted">Respond by {new Date(record.expiresAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}.</p>
+        </div>
         {record.followUp && <Alert tone="info">
           <strong>Your school requested a new response</strong>
-          <p>{record.followUp.fields.map(field => studentLabels[field]?.[0] ?? field).join(', ')}</p>
           <p>{record.followUp.note}</p>
         </Alert>}
-        <dl className="registration-detail-fields record-data">
-          {Object.entries(studentLabels).map(([name]) => <div key={name}>
-            <dt><FieldLabel name={name} /></dt>
-            <dd>{calendarNames[record.values[name]] && name === 'dateCalendar'
-              ? calendarNames[record.values[name]] : record.values[name] || '—'}</dd>
-          </div>)}
-        </dl>
-        {!!record.documents.length && <p>Supporting documents on file · {record.documents.map(item => item.label).join(', ')}</p>}
-      </section>
-      <section className="panel inbox-panel">
         <form className="import-workspace" onSubmit={submit}>
           {correcting ? <>
-            <h2>Request corrections <small lang="ne">सच्याउन अनुरोध गर्नुहोस्</small></h2>
-            <p>Edit the fields that need correction. Use YYYY-MM-DD and select the calendar for birth dates.</p>
-            <fieldset className="registration-fields" disabled={busy}>
-              {[...editable].sort((a, b) => Number(record.flaggedFields?.includes(b) ?? false) - Number(record.flaggedFields?.includes(a) ?? false)).map(name => <label key={name}><FieldLabel name={name} />
-                {record.flaggedFields?.includes(name) && <small>Flagged for review</small>}
-                {name === 'dateCalendar' ? <select name={name} defaultValue={record.values[name]}>
-                  <option value="">Select calendar</option><option value="AD">AD / Gregorian (ईस्वी सन्)</option><option value="BS">BS / Bikram Sambat (विक्रम संवत्)</option>
-                </select> : <input name={name} defaultValue={record.values[name]} />}
-              </label>)}
-            </fieldset>
-            <label>Explain what needs to change <small lang="ne">के सच्याउनुपर्छ लेख्नुहोस्</small>
-              <textarea name="note" maxLength={1500} rows={4} required disabled={busy} />
+            <h2 id="student-action-title">{focused ? 'Details to check' : 'Request corrections'}</h2>
+            <p>{proofRequired ? 'Check the fields below against your Grade 10 record and attach proof for any correction.'
+              : 'Enter the corrected values and explain what changed.'}</p>
+            <CorrectionFields names={focused ? needsReview : editable} values={record.values} disabled={busy} />
+            <label>Reason for correction <small lang="ne">के सच्याउनुपर्छ लेख्नुहोस्</small>
+              <textarea name="note" maxLength={1500} rows={2} required disabled={busy} />
             </label>
-            <label>Supporting proof ({record.flaggedFields?.length ? 'required' : 'optional'}, PDF or image up to 5 MB) <small lang="ne">प्रमाण कागजात</small>
-              <input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png" required={!!record.flaggedFields?.length} disabled={busy} />
+            <label>Supporting proof <small>PDF or image up to 5 MB {proofRequired ? '(required)' : '(optional)'}</small>
+              <input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png" required={proofRequired} disabled={busy} />
             </label>
-          </> : <p>Confirm if the details are correct, or ask your school to update them.</p>}
+            {focused && otherFields.length > 0 && <details className="student-other-details">
+              <summary>Edit another field</summary>
+              <CorrectionFields names={otherFields} values={record.values} disabled={busy} />
+            </details>}
+          </> : <>
+            <h2 id="student-action-title">Confirm your details</h2>
+            <RegistrationValues names={focused ? needsReview : editable.filter(name => record.values[name])} values={record.values} />
+            {focused && <details className="student-other-details">
+              <summary>Other registration details</summary>
+              <RegistrationValues names={otherFields.filter(name => record.values[name])} values={record.values} />
+            </details>}
+          </>}
           <div className="registration-actions">
             <Button variant="primary" type="submit" busy={busy}>
               {correcting ? 'Send correction request' : <>Confirm details <small lang="ne">विवरण पुष्टि गर्नुहोस्</small></>}
             </Button>
             <Button disabled={busy} onClick={() => { setCorrecting(!correcting); setError('') }}>
-              {correcting ? 'Cancel edits' : <>Request corrections <small lang="ne">सच्याउन अनुरोध</small></>}
+              {correcting ? (focused ? 'Review without changes' : 'Cancel edits') : <>Request corrections <small lang="ne">सच्याउन अनुरोध</small></>}
             </Button>
           </div>
         </form>
       </section>
-    </> : !error && <LoadingState>Loading your registration?</LoadingState>}
+    ) : !error && <LoadingState>Loading your registration…</LoadingState>}
   </main>
 }
