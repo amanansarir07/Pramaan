@@ -99,7 +99,7 @@ export function StudentRegistrations({ search }: { search: string }) {
         setRefresh(value => value + 1)
       }} />}
       {checkError && <Alert>{checkError}</Alert>}
-      {resetNotice && <Alert tone="success">{resetNotice}</Alert>}
+      {resetNotice && <Alert tone="success">{resetNotice}{' '}<a href="#overview">View dashboard</a></Alert>}
       {imported && <Alert tone="success">
         {imported.count > 0 ? `Imported ${imported.count} registrations. ` : 'Draft check complete. '}
         {imported.class10 && <>

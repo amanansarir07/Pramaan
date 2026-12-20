@@ -28,9 +28,9 @@ export default function ResetDemoRegistrations({ onReset }: { onReset: (removed:
   }
 
   return <>
-    <Button variant="quiet" aria-haspopup="dialog" onClick={() => { setError(''); setOpen(true) }}>Reset demo registrations</Button>
-    {open && <Dialog title="Reset demo registrations?" busy={busy} onDismiss={() => setOpen(false)}
-      description="This permanently removes the current registrations, uploads, student responses, approvals and submission checks in this demo. The Class 10 reference records and staff accounts are kept.">
+    <Button aria-haspopup="dialog" onClick={() => { setError(''); setOpen(true) }}>Clear all records</Button>
+    {open && <Dialog title="Clear all demo registrations?" busy={busy} onDismiss={() => setOpen(false)}
+      description="This permanently removes the demo registrations, uploaded evidence, student responses, approvals and submission checks. The Grade 10 reference records and staff accounts are kept.">
       {error && <Alert>{error}</Alert>}
       <div className="ui-dialog-actions">
         <Button disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>

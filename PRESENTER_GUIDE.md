@@ -7,7 +7,7 @@ Build with `npm run build`, seed a fresh demo with `npm run demo -- init-class10
 1. Import the [Grade 12 workbook](outputs/pramaan-grade12-registrations/Grade-12-Registration.xlsx). Show 16 automatic approvals and four flagged students.
 2. Open **Review flag** for student `012001` to show the original `2009-01-21` beside the Grade 10 date `2009-01-12`. To demonstrate the student flow, open **Student response** and create an SMS preview. Follow the link, correct the date to `2009-01-12` A.D., and attach `012001-class10-record.pdf` from the [demo bundle](outputs/pramaan-grade12-registrations/Grade-12-Demo-Files.zip).
 3. Back as admin, use **Corrections to review** to inspect the proof and accept the proposed date. After Pramaan rechecks the record, approve it. Show the corrected record in **Approved registrations → Download all approved Excel**.
-4. Use **Reset demo registrations** to repeat the import. This keeps the Class 10 reference records and staff accounts.
+4. Use **Registrations → Clear all records** and confirm to start over. Use **View dashboard** to show the cleared counts. The reset keeps the Grade 10 reference records and staff accounts.
 
 ## Run the supporting-document rehearsal
 
