@@ -211,6 +211,26 @@ async function loadRun(directory) {
   }
 }
 
+async function refreshClass10(directory) {
+  await loadRun(directory)
+  const { class10Key } = backend('./dist/registrations/class10-repository.js')
+  const database = new DatabaseSync(join(directory, 'synthetic.sqlite'))
+  try {
+    database.exec('PRAGMA busy_timeout = 3000')
+    const upsert = database.prepare(`INSERT INTO class10_records(school_key, student_key, source, academic_year, fields_json)
+      VALUES (?, ?, ?, ?, ?) ON CONFLICT(school_key, student_key) DO UPDATE SET
+      source = excluded.source, academic_year = excluded.academic_year, fields_json = excluded.fields_json`)
+    database.exec('BEGIN IMMEDIATE')
+    for (const record of class10Records) {
+      upsert.run(class10Key(record.schoolScope), class10Key(record.studentId), record.source, record.academicYear, JSON.stringify(record.fields))
+    }
+    database.exec('COMMIT')
+  } finally {
+    database.close()
+  }
+  console.log(`Refreshed ${class10Records.length} fictional Grade 10 records for ${run}.`)
+}
+
 async function checkAdminPassword(directory, config, local) {
   const { AuthRepository } = backend('./dist/auth/repository.js')
   const { registerAuditIdentity } = backend('./dist/auth/identity.js')
@@ -275,8 +295,8 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 
 async function main() {
   if (process.env.NODE_ENV === 'production') throw new Error('The demo launcher is for local development only.')
-  if (!['init', 'init-class10', 'rehearse', 'start', 'reset-admin'].includes(command) || !run || !/^[a-z0-9][a-z0-9-]{0,39}$/u.test(run)) {
-    throw new Error('Usage: npm run demo -- <init|init-class10|rehearse|start|reset-admin> <run-name> (lowercase letters, digits, and hyphens).')
+  if (!['init', 'init-class10', 'refresh-class10', 'rehearse', 'start', 'reset-admin'].includes(command) || !run || !/^[a-z0-9][a-z0-9-]{0,39}$/u.test(run)) {
+    throw new Error('Usage: npm run demo -- <init|init-class10|refresh-class10|rehearse|start|reset-admin> <run-name> (lowercase letters, digits, and hyphens).')
   }
   try {
     await access(join(root, 'backend', 'dist', 'server.js'))
@@ -291,7 +311,8 @@ async function main() {
     }
     await checkAdminPassword(directory, await loadRun(directory), true)
     console.log(`Local admin sign-in is ready for ${run}.`)
-  } else if (command === 'start') await start(directory)
+  } else if (command === 'refresh-class10') await refreshClass10(directory)
+  else if (command === 'start') await start(directory)
   else await initialize(directory)
 }
 

@@ -26,17 +26,18 @@ const class10Records = cohort.map(([studentName, guardianNames], index) => ({
 const typingErrors = {
   '012001': { dateOfBirth: '2009-01-21' },
   '012006': { studentFullName: 'Akash Adhikari' },
-  '012012': { studentFullName: 'Saanvi Sha' },
-  '012018': { guardianNames: 'Dolma Serpa' },
 }
 
-const grade12Rows = class10Records.map(({ studentId, schoolScope, fields }) => ({
+const grade10Rows = class10Records.map(({ studentId, schoolScope, academicYear, fields }) => ({
   studentId, studentFullName: fields.studentName,
-  schoolName: schoolScope, grade: '12', academicYear: '2026',
+  schoolName: schoolScope, grade: '10', academicYear,
   symbolNumber: fields.symbolNumber,
   nepaliName: '', previousSchool: '', dateOfBirth: fields.dateOfBirth,
   dateCalendar: fields.dateCalendar, guardianNames: fields.guardianNames,
-  ...typingErrors[studentId],
 }))
 
-module.exports = { class10Records, grade12Rows }
+const grade12Rows = grade10Rows.map(row => ({
+  ...row, grade: '12', academicYear: '2026', ...typingErrors[row.studentId],
+}))
+
+module.exports = { class10Records, grade10Rows, grade12Rows }

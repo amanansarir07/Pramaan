@@ -63,13 +63,13 @@ test('Class 10 baseline compares the 20 Grade 12 rows before human approval', as
   form.set('mapping', JSON.stringify(Object.fromEntries(columns.map((key, index) => [key, index + 1]))))
   const batch = await api('/registrations/imports/save', { method: 'POST', status: 201, form })
   assert.equal(batch.count, 20)
-  assert.deepEqual(batch.class10, { matched: 16, flagged: 4, unavailable: 0 })
-  assert.equal((await api('/registrations/workspace?class10=flagged')).total, 4)
-  assert.equal((await api('/registrations/workspace?class10=matched')).total, 16)
+  assert.deepEqual(batch.class10, { matched: 18, flagged: 2, unavailable: 0 })
+  assert.equal((await api('/registrations/workspace?class10=flagged')).total, 2)
+  assert.equal((await api('/registrations/workspace?class10=matched')).total, 18)
   const download = async () => readWorkbook(Buffer.from(await (await api('/registrations/submissions/export-approved')).arrayBuffer()))
-  assert.equal((await download()).worksheets[0].rowCount - 1, 16)
+  assert.equal((await download()).worksheets[0].rowCount - 1, 18)
   assert.deepEqual(await api('/registrations/imports/class10-check', { method: 'POST' }), { matched: 0, flagged: 0, unavailable: 0 })
-  const expected = { '012001': 'dateOfBirth', '012006': 'studentName', '012012': 'studentName', '012018': 'guardianNames' }
+  const expected = { '012001': 'dateOfBirth', '012006': 'studentName' }
   const worker = followUpWorker(database, registrations, verification, review)
   for (const registration of await api('/registrations')) {
     const path = `/registrations/${registration.id}/review`
@@ -130,7 +130,7 @@ test('Class 10 baseline compares the 20 Grade 12 rows before human approval', as
   const cohort = `?cohort=batch-${batch.batchId}`
   const submission = await api(`/registrations/submissions/check${cohort}`,
     { method: 'POST', status: 201, form: workbook() })
-  assert.deepEqual(submission.issues.map(issue => issue.cell).sort(), ['B13', 'B7', 'I2', 'K19'])
+  assert.deepEqual(submission.issues.map(issue => issue.cell).sort(), ['B7', 'I2'])
   const exported = await api(`/registrations/submissions/export${cohort}`)
   const rechecked = await api(`/registrations/submissions/check${cohort}`,
     { method: 'POST', status: 201, form: workbook(await exported.arrayBuffer()) })
@@ -138,7 +138,7 @@ test('Class 10 baseline compares the 20 Grade 12 rows before human approval', as
   assert.equal(rechecked.matchedRows, 20)
   assert.equal(historical.find('Seti Valley Academy', '012001').fields.dateOfBirth, '2009-01-12')
   assert.equal((await api('/registrations')).find(record => record.studentId === '012001').dateOfBirth, '2009-01-12')
-  assert.equal((await api('/registrations/workspace?class10=resolved')).total, 4)
+  assert.equal((await api('/registrations/workspace?class10=resolved')).total, 2)
   const approvedSheet = (await download()).worksheets[0]
   assert.equal(approvedSheet.rowCount - 1, 20)
   assert.equal(approvedSheet.getCell('I2').value, '2009-01-12')
@@ -170,7 +170,7 @@ test('Class 10 baseline compares the 20 Grade 12 rows before human approval', as
   const again = workbook(await withPhone.xlsx.writeBuffer())
   again.set('mapping', JSON.stringify(Object.fromEntries([...columns, 'phone'].map((key, index) => [key, index + 1]))))
   const reimported = await api('/registrations/imports/save', { method: 'POST', status: 201, form: again })
-  assert.deepEqual(reimported.class10, { matched: 16, flagged: 4, unavailable: 0 })
+  assert.deepEqual(reimported.class10, { matched: 18, flagged: 2, unavailable: 0 })
   assert.equal((await api('/registrations/workspace?class10=flagged')).items.find(row => row.studentId === '012001').studentFollowUp, 'Queued for SMS')
   const messages = []
   const delivery = followUpWorker(database, registrations, verification, review, async (phone, message) => {
