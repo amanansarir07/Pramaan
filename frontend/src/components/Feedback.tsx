@@ -1,4 +1,4 @@
-import { CircleAlert, TriangleAlert } from 'lucide-react'
+import { CheckCircleIcon, WarningCircleIcon, WarningIcon } from '@phosphor-icons/react'
 import type { ReactNode } from 'react'
 import { Button } from './Button'
 
@@ -8,8 +8,9 @@ export function Alert({ children, tone = 'error' }: {
 }) {
   return (
     <div className={`ui-alert ui-alert--${tone}`} role={tone === 'error' ? 'alert' : 'status'}>
-      {tone === 'error' && <CircleAlert size={18} aria-hidden="true" />}
-      {tone === 'warning' && <TriangleAlert size={18} aria-hidden="true" />}
+      {tone === 'error' && <WarningCircleIcon size={18} aria-hidden="true" />}
+      {tone === 'success' && <CheckCircleIcon size={18} aria-hidden="true" />}
+      {tone === 'warning' && <WarningIcon size={18} aria-hidden="true" />}
       <div>{children}</div>
     </div>
   )
@@ -45,8 +46,9 @@ export function LoadError({ message, onRetry }: { message: string; onRetry?: () 
 export function StatusBadge({ value, announce }: { value: string; announce?: boolean }) {
   return (
     <span className="ui-status" data-status={value} role={announce ? 'status' : undefined}>
-      {value === 'Mismatch' && <CircleAlert size={14} aria-hidden="true" />}
-      {value === 'Possible mismatch' && <TriangleAlert size={14} aria-hidden="true" />}
+      {value === 'Mismatch' && <WarningCircleIcon size={14} aria-hidden="true" />}
+      {value === 'Possible mismatch' && <WarningIcon size={14} aria-hidden="true" />}
+      {['Approved', 'Match', 'Completed', 'Connected'].includes(value) && <CheckCircleIcon size={14} aria-hidden="true" />}
       {value}
     </span>
   )

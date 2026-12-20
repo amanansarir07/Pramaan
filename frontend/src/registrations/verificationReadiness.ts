@@ -6,6 +6,15 @@ export interface EvidenceProgress {
   total: number
   completed: number
   failed: { documentId: string; name: string }[]
+  class10?: 'matched' | 'unmatched'
+}
+
+export function hasEvidence(evidence: EvidenceProgress) {
+  return evidence.total > 0 || evidence.class10 === 'matched'
+}
+
+export function evidenceReady(evidence: EvidenceProgress) {
+  return hasEvidence(evidence) && evidence.total === evidence.completed
 }
 
 export function verificationSubmitted(status: RegistrationStatus) {

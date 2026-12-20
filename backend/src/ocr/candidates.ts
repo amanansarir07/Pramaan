@@ -1,23 +1,32 @@
-export const fieldNames = ['studentName', 'dateOfBirth', 'guardianNames', 'schoolName', 'referenceNumber'] as const
+export const baseFields = ['studentName', 'dateOfBirth', 'guardianNames', 'schoolName', 'referenceNumber'] as const
+export const additionalFields = ['studentNameNepali', 'symbolNumber', 'registrationNumber'] as const
+export const fieldNames = [...baseFields, ...additionalFields] as const
 export type FieldName = (typeof fieldNames)[number]
 export type Calendar = 'BS' | 'AD' | 'Unknown'
-export type ReviewFields = Record<FieldName, string> & { dateCalendar: Calendar }
+export type ReviewFields = Record<(typeof baseFields)[number], string>
+  & Partial<Record<(typeof additionalFields)[number], string>> & { dateCalendar: Calendar }
 
 export interface Candidate {
   value: string
   page: number
   calendar?: Calendar
-  source?: 'Embedded PDF text' | 'OCR'
+  source?: 'Embedded PDF text' | 'OCR' | 'Vision'
+  confidence?: number
+  quote?: string
 }
 
 export type Candidates = Partial<Record<FieldName, Candidate[]>>
 
 const labels: Record<FieldName, string> = {
+  studentNameNepali: 'student name in Nepali|Nepali student name|\u0928\u0947\u092a\u093e\u0932\u0940\u092e\u093e \u0935\u093f\u0926\u094d\u092f\u093e\u0930\u094d\u0925\u0940\u0915\u094b \u0928\u093e\u092e',
+  symbolNumber: '(?:SEE\\s+)?symbol (?:number|no\\.?)|\u0938\u093f\u092e\u094d\u092c\u094b\u0932 \u0928\u092e\u094d\u092c\u0930',
+  registrationNumber: 'registration (?:number|no\\.?)|\u0926\u0930\u094d\u0924\u093e (?:\u0928\u092e\u094d\u092c\u0930|\u0928\u0902\\.?)',
+
   studentName: "student(?:'s)? (?:full )?name|pupil(?:'s)? name|विद्यार्थीको (?:पूरा )?नाम|विद्यार्थी नाम|बालकको नाम|बालिकाको नाम",
   dateOfBirth: 'date of birth|birth date|DOB|जन्म मिति|जन्ममिति',
   guardianNames: "parents?(?:'s)?(?:(?: or |\\s*/\\s*)guardian)? names?|(?:father|mother|guardian)(?:'s)? names?|(?:बाबु|बुवा|पिता|आमा|माता|अभिभावक)को नाम",
   schoolName: "school(?:'s)? name|name of school|विद्यालयको नाम|विद्यालय नाम|स्कूलको नाम",
-  referenceNumber: 'document (?:reference(?: number)?|number|no\\.?)|reference (?:number|no\\.?)|certificate (?:number|no\\.?)|registration (?:number|no\\.?)|दर्ता (?:नम्बर|नं\\.?)|प्रमाणपत्र (?:नम्बर|नं\\.?)|सन्दर्भ (?:नम्बर|नं\\.?)',
+  referenceNumber: 'document (?:reference(?: number)?|number|no\\.?)|reference (?:number|no\\.?)|certificate (?:number|no\\.?)|प्रमाणपत्र (?:नम्बर|नं\\.?)|सन्दर्भ (?:नम्बर|नं\\.?)',
 }
 
 const patterns = fieldNames.map((field) => ({

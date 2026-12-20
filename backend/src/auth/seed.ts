@@ -12,9 +12,9 @@ async function seed() {
     throw new Error('Demo seeding requires NODE_ENV=development and PRAMAAN_DEMO_SEED=true.')
   }
   const accounts: { username: string; displayName: string; role: Role; password: string | undefined }[] = [
-    { username: 'demo-admin', displayName: 'Demo Administrator', role: 'Administrator', password: process.env.DEMO_ADMIN_PASSWORD },
-    { username: 'demo-officer', displayName: 'Demo Registration Officer', role: 'Registration Officer', password: process.env.DEMO_OFFICER_PASSWORD },
-    { username: 'demo-reviewer', displayName: 'Demo Reviewer', role: 'Reviewer', password: process.env.DEMO_REVIEWER_PASSWORD },
+    { username: 'admin', displayName: 'Administrator', role: 'Administrator', password: process.env.DEMO_ADMIN_PASSWORD },
+    { username: 'officer', displayName: 'Registration Officer', role: 'Registration Officer', password: process.env.DEMO_OFFICER_PASSWORD },
+    { username: 'reviewer', displayName: 'Reviewer', role: 'Reviewer', password: process.env.DEMO_REVIEWER_PASSWORD },
   ]
   if (accounts.some(({ password }) => !validNewPassword(password)) || new Set(accounts.map(({ password }) => password)).size !== accounts.length) {
     throw new Error('Set three distinct demo passwords of at least 12 characters in the local environment.')
@@ -24,7 +24,7 @@ async function seed() {
     const repository = new AuthRepository(database)
     let created = 0
     for (const { username, displayName, role, password } of accounts) {
-      if (password && !repository.byUsername(username)) {
+      if (password && !repository.byUsername(username) && !repository.byUsername('demo-' + username)) {
         if (repository.create({ username, displayName, role }, await hashPassword(password))) created += 1
       }
     }

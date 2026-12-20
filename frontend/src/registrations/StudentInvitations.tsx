@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react'
-import { Button } from '../components/Button'
+import { useEffect, useState, type FormEvent } from 'react'
+import { Button, ButtonLink } from '../components/Button'
 import { Alert, LoadingState, LoadError } from '../components/Feedback'
 import { api, requestMessage } from '../lib/api'
 import { useApiQuery } from '../lib/useApiQuery'
@@ -24,25 +24,34 @@ export default function StudentInvitations({ id, canInvite, phoneAvailable, revi
   const path = '/registrations/' + encodeURIComponent(id) + '/student-review'
   const { query, reload } = useApiQuery<{ smsAvailable: boolean; canDecide: boolean; evidenceVersion: string; importOriginal: Record<string, string> | null; invitations: Invitation[] }>(path)
   const [link, setLink] = useState('')
+  const [preview, setPreview] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const current = query.status === 'ready' && query.data.invitations[0]
   const active = current && !current.submittedAt && !current.revokedAt && !current.expired
 
+  useEffect(() => {
+    if (!active) return
+    window.addEventListener('focus', reload)
+    return () => window.removeEventListener('focus', reload)
+  }, [active, reload])
+
   async function change(action: 'local' | 'sms' | 'revoke') {
     setBusy(true)
     setError('')
     setNotice('')
     setLink('')
+    setPreview('')
     try {
       if (action === 'revoke') {
         await api.remove(path)
         setNotice('Student link revoked.')
       } else {
-        const result = await api.post<{ token: string; delivery: string }>(path, { delivery: action }, { signal: AbortSignal.timeout(15000) })
+        const result = await api.post<{ token: string; delivery: string; message?: string }>(path, { delivery: action }, { signal: AbortSignal.timeout(15000) })
         setLink(window.location.origin + '/#student/' + result.token)
-        setNotice(result.delivery === 'Local outbox' ? 'Link ready to copy. No SMS was sent.' : result.delivery + '.')
+        if (action === 'local') setPreview(result.message ?? 'Hello from Pramaan. Please review your Grade 12 registration and submit your response within 48 hours.')
+        setNotice(result.delivery === 'Local outbox' ? 'SMS preview ready. No text message was sent.' : result.delivery + '.')
       }
       reload()
     } catch (failure) {
@@ -64,7 +73,7 @@ export default function StudentInvitations({ id, canInvite, phoneAvailable, revi
       await api.post(path + '/' + invitation.id + '/decision', {
         evidenceVersion: query.data.evidenceVersion, choices, note: form.get('note'),
       })
-      setNotice('Review decision saved.')
+      setNotice('Review decision saved. Check the updated verification before approving.')
       reload()
       reviewed()
     } catch (failure) {
@@ -75,7 +84,7 @@ export default function StudentInvitations({ id, canInvite, phoneAvailable, revi
   }
 
   return <section className="panel inbox-panel" aria-labelledby="student-invitations">
-    <h2 id="student-invitations" tabIndex={-1}>Student confirmation</h2>
+    <h2 id="student-invitations" tabIndex={-1}>Student response</h2>
     <div className="inbox-review">
       {query.status === 'loading' && <LoadingState>Loading invitations...</LoadingState>}
       {query.status === 'error' && <LoadError message="Could not load student invitations." onRetry={reload} />}
@@ -84,18 +93,19 @@ export default function StudentInvitations({ id, canInvite, phoneAvailable, revi
       {canInvite && query.status === 'ready' && <>
         <p>Links expire after 48 hours. Issuing a new link revokes an open invitation.</p>
         <div className="registration-actions">
-          <Button busy={busy} onClick={() => void change('local')}>{active ? 'Replace link in local outbox' : 'Create link in local outbox'}</Button>
-          {query.data.smsAvailable && phoneAvailable && <Button disabled={busy} onClick={() => void change('sms')}>Send new link by SMS</Button>}
+          <Button busy={busy} onClick={() => void change('local')}>{active ? 'Generate new SMS preview' : 'Preview student SMS'}</Button>
+          {query.data.smsAvailable && phoneAvailable && <Button disabled={busy} onClick={() => void change('sms')}>Send student SMS</Button>}
           {active && <Button disabled={busy} onClick={() => void change('revoke')}>Revoke link</Button>}
         </div>
       </>}
       {query.status === 'ready' && <div><Button disabled={busy} onClick={reload}>Refresh</Button></div>}
-      {link && <div className="import-workspace">
+      {link && <div className="import-workspace sms-preview">
+        {preview && <><h3>SMS demo</h3><p>{preview}</p></>}
         <label>Private student link<input readOnly value={link} onFocus={event => event.currentTarget.select()} /></label>
         <div className="registration-actions">
           <Button onClick={() => void navigator.clipboard.writeText(link).then(() => setNotice('Link copied.'))
             .catch(() => setNotice('Select the link and copy it manually.'))}>Copy link</Button>
-          <a href={link} target="_blank" rel="noopener noreferrer">Open student view</a>
+          <a href={link} target="_blank" rel="noopener noreferrer">{preview ? 'Open link as student' : 'Open student view'}</a>
         </div>
       </div>}
       {query.status === 'ready' && !query.data.invitations.length && <p>No student invitations yet.</p>}
@@ -130,6 +140,7 @@ export default function StudentInvitations({ id, canInvite, phoneAvailable, revi
                 {studentLabels[field]?.[0] ?? field} / {decision === 'accept' ? 'Accepted' : decision === 'return' ? 'Returned' : 'Rejected'}
               </li>)}</ul>
               <p>{item.decision.note}</p>
+              {query.data.canDecide && <ButtonLink href={`#registrations/${encodeURIComponent(id)}?section=review`}>Go to approval review</ButtonLink>}
             </div> : query.data.canDecide && <form className="import-workspace" onSubmit={event => void decide(event, item)}>
               <fieldset className="registration-fields" disabled={busy}>
                 {Object.keys(item.response.changes).map(field => <label key={field}>{studentLabels[field]?.[0] ?? field}

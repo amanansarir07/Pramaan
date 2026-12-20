@@ -1,4 +1,5 @@
-﻿import { Router } from 'express'
+import { Router } from 'express'
+import { hasRole } from '../auth/access.js'
 import type { DatabaseSync } from 'node:sqlite'
 
 const tasks = `
@@ -46,7 +47,7 @@ export function followUpRouter(database: DatabaseSync) {
     const items = typeof task === 'string' ? list.all(...args, task, (Number(page) - 1) * 20) : []
     response.json({
       counts: Object.fromEntries(count.all(...args).map(row => [row.task, row.count])),
-      unassigned: request.authUser?.role === 'Registration Officer' ? Number(inbox.get()?.count ?? 0) : null,
+      unassigned: hasRole(request.authUser, 'Registration Officer') ? Number(inbox.get()?.count ?? 0) : null,
       items: items.slice(0, 20), next: items.length > 20,
     })
   })

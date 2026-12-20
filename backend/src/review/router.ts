@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import { hasRole } from '../auth/access.js'
 import type { RegistrationRepository } from '../registrations/repository.js'
 import type { ReviewChoice, ReviewCommand, ReviewService } from './service.js'
 
@@ -57,7 +58,7 @@ export function createReviewRouter(registrations: RegistrationRepository, review
       return
     }
     const user = request.authUser
-    const allowed = command.action === 'submit' ? user?.role === 'Registration Officer' : user?.role === 'Reviewer'
+    const allowed = hasRole(user, command.action === 'submit' ? 'Registration Officer' : 'Reviewer')
     if (!user || !allowed) {
       response.status(403).json({ error: 'Your role does not allow this review action.' })
       return

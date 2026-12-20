@@ -9,6 +9,7 @@ export interface UserIdentity {
   username: string
   displayName: string
   role: Role
+  combinedStaff?: true
 }
 
 export const auditIdentity = new AsyncLocalStorage<UserIdentity>()

@@ -1,4 +1,4 @@
-﻿import { useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { Button, ButtonLink } from '../components/Button'
 import { Alert, EmptyState, LoadError, LoadingState } from '../components/Feedback'
 import { api, requestMessage } from '../lib/api'
@@ -13,8 +13,8 @@ type Report = {
 type Status = { state: string; total: number; approved: number; blockers: Issue[]; report: Report | null }
 type Cohort = { id: string; label: string; total: number }
 
-export default function SubmissionWorkspace() {
-  const [selected, choose] = useState('')
+export default function SubmissionWorkspace({ search = '' }: { search?: string }) {
+  const [selected, choose] = useState(() => new URLSearchParams(search).get('cohort') ?? '')
   const { query, reload } = useApiQuery<Cohort[]>(path + '/cohorts')
   return <>
     <div className="page-heading">

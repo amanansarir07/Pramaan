@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
+import type { VisionStatus } from './vision-pipeline.js'
 import type { Candidates, ReviewFields } from './candidates.js'
 
 export interface PageExtraction {
@@ -18,6 +19,7 @@ interface ExtractionRow {
   pagesJson: string | null
   candidatesJson: string | null
   error: string | null
+  visionJson: string | null
 }
 
 export class OcrRepository {
@@ -48,13 +50,13 @@ export class OcrRepository {
         ORDER BY uploaded_at LIMIT 1)
       RETURNING id AS documentId
     `)
-    this.input = database.prepare('SELECT media_type AS mediaType, content FROM registration_documents WHERE id = ? UNION ALL SELECT media_type, content FROM document_inbox WHERE id = ?')
+    this.input = database.prepare('SELECT media_type AS mediaType, content, category_id AS categoryId FROM registration_documents WHERE id = ? UNION ALL SELECT media_type, content, category_id FROM document_inbox WHERE id = ?')
     this.finishJob = database.prepare(`
-      UPDATE document_extractions SET status = 'Completed', original_text = ?, pages_json = ?, candidates_json = ?,
+      UPDATE document_extractions SET status = 'Completed', original_text = ?, pages_json = ?, candidates_json = ?, vision_json = ?,
         lease_until = NULL, attempt_id = NULL WHERE document_id = ? AND attempt_id = ?
     `)
     this.failJob = database.prepare(`
-      UPDATE document_extractions SET status = 'Failed', error = ?, lease_until = NULL, attempt_id = NULL
+      UPDATE document_extractions SET status = 'Failed', error = ?, vision_json = ?, lease_until = NULL, attempt_id = NULL
       WHERE document_id = ? AND attempt_id = ?
     `)
     this.retryJob = database.prepare(`
@@ -63,7 +65,7 @@ export class OcrRepository {
     `)
     this.readExtraction = database.prepare(`
       SELECT original_name AS originalName, media_type AS mediaType, document_extractions.status,
-        original_text AS originalText, pages_json AS pagesJson, candidates_json AS candidatesJson, error
+        original_text AS originalText, pages_json AS pagesJson, candidates_json AS candidatesJson, error, vision_json AS visionJson
       FROM document_extractions JOIN registration_documents ON registration_documents.id = document_id
       WHERE registration_id = ? AND document_id = ?
     `)
@@ -89,23 +91,24 @@ export class OcrRepository {
   }
 
   readInput(documentId: string) {
-    return this.input.get(documentId, documentId) as { mediaType: string; content: Uint8Array } | undefined
+    return this.input.get(documentId, documentId) as { mediaType: string; content: Uint8Array; categoryId: string } | undefined
   }
 
-  complete(documentId: string, attemptId: string, pages: PageExtraction[], candidates: Candidates) {
+  complete(documentId: string, attemptId: string, pages: PageExtraction[], candidates: Candidates, vision?: VisionStatus) {
     const originalText = pages.map(({ text, embeddedText }) => embeddedText ? embeddedText + '\n\n' + text : text).join('\n\n')
     const pageMetadata = pages.map(({ page, source, confidence, embeddedText }) => ({ page, source, confidence, mixed: !!embeddedText }))
-    const args = [originalText, JSON.stringify(pageMetadata), JSON.stringify(candidates), documentId, attemptId] as const
+    const args = [originalText, JSON.stringify(pageMetadata), JSON.stringify(candidates), vision ? JSON.stringify(vision) : null, documentId, attemptId] as const
     if (!this.finishJob.run(...args).changes) {
       this.database.prepare(`UPDATE document_inbox SET status = 'Completed', original_text = ?, pages_json = ?,
-        candidates_json = ?, lease_until = NULL, attempt_id = NULL WHERE id = ? AND attempt_id = ?`).run(...args)
+        candidates_json = ?, vision_json = ?, lease_until = NULL, attempt_id = NULL WHERE id = ? AND attempt_id = ?`).run(...args)
     }
   }
 
-  fail(documentId: string, attemptId: string, error: string) {
-    if (!this.failJob.run(error, documentId, attemptId).changes) {
-      this.database.prepare(`UPDATE document_inbox SET status = 'Failed', error = ?, lease_until = NULL,
-        attempt_id = NULL WHERE id = ? AND attempt_id = ?`).run(error, documentId, attemptId)
+  fail(documentId: string, attemptId: string, error: string, vision?: VisionStatus) {
+    const args = [error, vision ? JSON.stringify(vision) : null, documentId, attemptId] as const
+    if (!this.failJob.run(...args).changes) {
+      this.database.prepare(`UPDATE document_inbox SET status = 'Failed', error = ?, vision_json = ?, lease_until = NULL,
+        attempt_id = NULL WHERE id = ? AND attempt_id = ?`).run(...args)
     }
   }
 
@@ -116,10 +119,11 @@ export class OcrRepository {
   get(registrationId: string, documentId: string) {
     const row = this.readExtraction.get(registrationId, documentId) as unknown as ExtractionRow | undefined
     if (!row) return undefined
-    const { pagesJson, candidatesJson, ...result } = row
+    const { pagesJson, candidatesJson, visionJson, ...result } = row
     const review = this.readReview.get(documentId) as { revision: number; fieldsJson: string; reviewedAt: string } | undefined
     return {
       ...result,
+      vision: visionJson ? JSON.parse(visionJson) as VisionStatus : null,
       pages: pagesJson ? JSON.parse(pagesJson) as Omit<PageExtraction, 'text'>[] : [],
       candidates: candidatesJson ? JSON.parse(candidatesJson) as Candidates : {},
       review: review ? {

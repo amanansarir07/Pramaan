@@ -1,4 +1,5 @@
 import dotenv from 'dotenv'
+import { resolve } from 'node:path'
 import { createApp } from './app.js'
 import { sessionConfiguration } from './auth/session.js'
 import { openDatabase } from './database/database.js'
@@ -26,14 +27,16 @@ if (!/^\d+$/.test(portValue) || !Number.isInteger(port) || port < 1 || port > 65
 function startServer() {
   const categories = loadDocumentCategories()
   const auth = sessionConfiguration()
-  const { database } = openDatabase()
+  const { database, path } = openDatabase()
   try {
     const ocr = new OcrRepository(database)
     const verification = new VerificationRepository(database)
     const records = new SqliteRegistrationRepository(database)
     const review = new ReviewService(database, verification)
+    const demoReset = process.env.NODE_ENV === 'development' && process.env.PRAMAAN_DEMO_RESET === '1'
+      && path === resolve('synthetic.sqlite')
     const app = createApp(records, new SqliteDocumentRepository(database),
-      categories, ocr, database, auth, verification, review, createVerificationAi())
+      categories, ocr, database, auth, verification, review, createVerificationAi(), demoReset)
     const server = app.listen(port, '127.0.0.1', (error) => {
       if (error) {
         database.close()
@@ -44,7 +47,7 @@ function startServer() {
 
       console.log(`Pramaan backend listening on port ${port}`)
       const stopOcr = startOcrService(ocr)
-      const stopFollowUp = startFollowUpWorker(followUpWorker(database, records, verification, review, smsProvider(auth.origin)))
+      const stopFollowUp = startFollowUpWorker(followUpWorker(database, records, verification, review, smsProvider(auth.origin), auth.origin))
       function stopServer() {
         process.removeListener('SIGINT', stopServer)
         process.removeListener('SIGTERM', stopServer)

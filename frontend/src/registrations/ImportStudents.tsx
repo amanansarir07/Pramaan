@@ -1,4 +1,4 @@
-﻿import { useState } from 'react'
+import { useState } from 'react'
 import Dialog from '../components/Dialog'
 import { Button } from '../components/Button'
 import { Alert } from '../components/Feedback'
@@ -8,8 +8,9 @@ import { registrationFields, requiredField, type RegistrationInput } from './reg
 type Row = { row: number; input: RegistrationInput; errors: string[] }
 type Inspection = { sheets: string[]; headers: string[]; warning?: string }
 type Mapping = Record<string, number>
+export type Class10Counts = { matched: number; flagged: number; unavailable: number }
 
-export default function ImportStudents({ close, saved }: { close: () => void; saved: (count: number) => void }) {
+export default function ImportStudents({ close, saved }: { close: () => void; saved: (result: { count: number; class10?: Class10Counts }) => void }) {
   const [file, setFile] = useState<File>()
   const [sheet, setSheet] = useState('')
   const [header, setHeader] = useState(1)
@@ -41,8 +42,8 @@ export default function ImportStudents({ close, saved }: { close: () => void; sa
         setMapping(Object.fromEntries(registrationFields.map(({ name, label }) =>
           [name, result.headers.findIndex(text => text.toLowerCase() === label.toLowerCase()) + 1])))
       } else {
-        const result = await api.upload<{ rows: Row[] } | { count: number }>(path, body)
-        if ('count' in result) saved(result.count)
+        const result = await api.upload<{ rows: Row[] } | { count: number; class10?: Class10Counts }>(path, body)
+        if ('count' in result) saved(result)
         else setRows(result.rows)
       }
     } catch (error) {
@@ -55,7 +56,7 @@ export default function ImportStudents({ close, saved }: { close: () => void; sa
   return <Dialog title="Import student registrations" busy={busy} onDismiss={close}
     description="Use up to 500 students per sheet. Each school, academic year and student ID must be unique. Existing records stay unchanged.">
     <div className="import-workspace">
-      <a href="/api/registrations/imports/template" download>Download Grade 11 Excel template</a>
+      <a href="/api/registrations/imports/template" download>Download Grade 12 Excel template</a>
       <p>Format IDs, phone numbers and dates as text. Use YYYY-MM-DD with AD or BS in the calendar column.</p>
       <fieldset disabled={busy}>
         <label>Excel workbook (.xlsx, up to 2 MB)
@@ -112,7 +113,7 @@ export default function ImportStudents({ close, saved }: { close: () => void; sa
         {rows && <Button onClick={() => setRows(undefined)}>Edit mapping</Button>}
         {!!info?.headers.length && <Button variant="primary" disabled={busy || invalid > 0}
           onClick={() => void processFile(rows ? 'save' : 'preview')}>
-          {rows ? 'Import drafts' : 'Preview rows'}
+          {rows ? 'Import and verify' : 'Preview rows'}
         </Button>}
       </div>
     </div>

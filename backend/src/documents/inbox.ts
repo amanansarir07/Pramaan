@@ -4,6 +4,8 @@ import { Router, type RequestHandler } from 'express'
 import type { Candidates } from '../ocr/candidates.js'
 import type { Registration } from '../registrations/repository.js'
 import { approvedMessage, ReviewConflict } from '../review/service.js'
+import { evidenceConcerns } from '../verification/evidence-quality.js'
+import type { FieldName } from '../ocr/candidates.js'
 import { comparableDate, latinDigits } from '../verification/dates.js'
 import type { DocumentCategory } from './categories.js'
 import { parseUpload, validateDocument } from './router.js'
@@ -24,8 +26,15 @@ const symbolLabel = /^\s*(?:SEE\s+)?(?:symbol (?:number|no\.?)|सिम्ब�
 
 function suggest(records: Registration[], candidates: Candidates, originalText: string) {
   const studentIds = identifiers(originalText, studentIdLabel)
-  const symbols = identifiers(originalText, symbolLabel)
-  const names = [...new Set((candidates.studentName ?? []).map(({ value }) => normalized(value)))]
+  const symbols = [...new Set([...identifiers(originalText, symbolLabel), ...(candidates.symbolNumber ?? []).map(({ value }) => normalized(value))])]
+  const allNames = [...(candidates.studentName ?? []), ...(candidates.studentNameNepali ?? [])]
+  const names = [...new Set(allNames.map(({ value }) => normalized(value)))]
+  const evidence = Object.entries(candidates).flatMap(([field, values]) =>
+    (values ?? []).filter(value => value.source === 'Vision' || field === 'symbolNumber')
+      .map(value => ({ ...value, field })))
+  const extractionConcerns = (Object.entries(candidates) as [FieldName, Candidates[FieldName]][])
+    .flatMap(([field, values]) => evidenceConcerns(field, (values ?? []).map(value => ({ ...value, pageConfidence: null })))
+      .map(reason => ({ field, reason })))
   const dates = [...new Set((candidates.dateOfBirth ?? []).flatMap(candidate => {
     const date = comparableDate({ ...candidate, pageConfidence: null })
     return 'iso' in date ? [date.iso] : []
@@ -57,15 +66,20 @@ function suggest(records: Registration[], candidates: Candidates, originalText: 
       studentId: record.studentId, academicYear: record.academicYear, reasons, conflicts,
       strong: matches.length > 0 && (matches.length > 1 || nameMatches || dateMatches) && !conflicts.length }]
   })
-  options.sort((a, b) => Number(b.strong) - Number(a.strong) || b.reasons.length - a.reasons.length)
+  const hasSymbolMatch = (option: (typeof options)[number]) => option.reasons.includes('SEE symbol number matches')
+  options.sort((a, b) => Number(hasSymbolMatch(b)) - Number(hasSymbolMatch(a)) ||
+    Number(b.strong) - Number(a.strong) || b.reasons.length - a.reasons.length)
   const stableMatches = options.filter(option => option.reasons.some(reason =>
     reason === 'Student ID matches' || reason === 'SEE symbol number matches'))
-  const recommended = stableMatches.length === 1 && stableMatches[0].strong &&
-    studentIds.length <= 1 && symbols.length <= 1 && dates.length <= 1 && names.length <= 1
+  const symbolMatches = stableMatches.filter(hasSymbolMatch)
+  const preferred = symbolMatches.length ? symbolMatches : stableMatches
+  const ambiguousNames = [true, false].some(nepali => names.filter(name => /\p{Script=Devanagari}/u.test(name) === nepali).length > 1)
+  const recommended = preferred.length === 1 && preferred[0].strong && !extractionConcerns.length &&
+    studentIds.length <= 1 && symbols.length <= 1 && dates.length <= 1 && !ambiguousNames
   return {
-    studentIds, symbols, names: candidates.studentName ?? [], dates: candidates.dateOfBirth ?? [],
+    studentIds, symbols, names: allNames, dates: candidates.dateOfBirth ?? [], evidence, extractionConcerns,
     options: options.slice(0, 10), count: options.length,
-    recommendation: recommended ? stableMatches[0].id : null,
+    recommendation: recommended ? preferred[0].id : null,
   }
 }
 
@@ -115,14 +129,17 @@ export function documentInboxRouter(database: DatabaseSync, categories: readonly
   })
 
   router.get('/:id/matches', (request, response) => {
-    const row = database.prepare('SELECT status, candidates_json, original_text FROM document_inbox WHERE id = ?').get(request.params.id)
+    const row = database.prepare('SELECT status, candidates_json, original_text, vision_json FROM document_inbox WHERE id = ?').get(request.params.id)
     if (!row) {
       response.status(404).json({ error: 'Queued document no longer exists.' })
       return
     }
     const records = row.status === 'Completed' ? candidates.all().map(({ profile, ...record }) =>
       ({ ...record, ...JSON.parse(String(profile)) }) as Registration) : []
-    response.json(suggest(records, JSON.parse(String(row.candidates_json ?? '{}')), String(row.original_text ?? '')))
+    response.json({
+      ...suggest(records, JSON.parse(String(row.candidates_json ?? '{}')), String(row.original_text ?? '')),
+      vision: row.vision_json ? JSON.parse(String(row.vision_json)) : null,
+    })
   })
 
   router.get('/:id/preview', (request, response) => {
@@ -169,8 +186,8 @@ export function documentInboxRouter(database: DatabaseSync, categories: readonly
         .run(row.id, registrationId, row.category_id, row.category_label, row.original_name, row.stored_name,
           row.media_type, (row.content as Uint8Array).byteLength, row.uploaded_at, row.content)
       // The normal insertion trigger creates the extraction row. Preserve the completed or failed attempt.
-      database.prepare('UPDATE document_extractions SET status = ?, error = ?, original_text = ?, pages_json = ?, candidates_json = ? WHERE document_id = ?')
-        .run(row.status, row.error, row.original_text, row.pages_json, row.candidates_json, row.id)
+      database.prepare('UPDATE document_extractions SET status = ?, error = ?, original_text = ?, pages_json = ?, candidates_json = ?, vision_json = ? WHERE document_id = ?')
+        .run(row.status, row.error, row.original_text, row.pages_json, row.candidates_json, row.vision_json, row.id)
       database.prepare("INSERT INTO registration_audit(registration_id, kind, note, actor, user_id) VALUES (?, 'document_assigned', ?, ?, ?)")
         .run(registrationId, row.original_name, request.authUser!.displayName, request.authUser!.id)
       database.prepare('DELETE FROM document_inbox WHERE id = ?').run(row.id)

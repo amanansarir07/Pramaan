@@ -25,6 +25,8 @@ interface FieldDecision {
   value?: string
   calendar?: 'BS' | 'AD' | 'Unknown'
   source?: string
+  engine?: import('../ocr/candidates.js').Candidate['source']
+  confidence?: number
 }
 
 interface Resolution {
@@ -36,12 +38,18 @@ interface Resolution {
 }
 
 const mandatory = ({ status }: Finding) => status !== 'Match'
+type EvidenceProgress = { total: number; completed: number; class10?: 'matched' | 'unmatched' }
+const evidenceReady = (documents: EvidenceProgress) => documents.total === documents.completed
+  && (documents.total > 0 || documents.class10 === 'matched')
 const fieldLabels: Record<Finding['field'], string> = {
   studentName: 'Student full name',
   dateOfBirth: 'Date of birth',
   guardianNames: 'Parent or guardian names',
   schoolName: 'School name',
   referenceNumber: 'Document reference number',
+  studentNameNepali: 'Student name in Nepali',
+  symbolNumber: 'SEE symbol number',
+  registrationNumber: 'Registration number',
 }
 
 export class ReviewService {
@@ -94,13 +102,13 @@ export class ReviewService {
     if (this.status(id) === 'Approved') throw new ReviewConflict(approvedMessage)
   }
 
-  assertReadyToVerify(id: string, documents: { total: number; completed: number }) {
+  assertReadyToVerify(id: string, documents: EvidenceProgress) {
     this.assertMutable(id)
     const status = this.status(id)
     if (status !== 'Verification pending' && status !== 'Under review') {
       throw new ReviewConflict('Submit the registration before running verification.')
     }
-    if (!documents.total || documents.completed !== documents.total) {
+    if (!evidenceReady(documents)) {
       throw new ReviewConflict('Complete text extraction for all supporting documents first.')
     }
   }
@@ -178,7 +186,7 @@ export class ReviewService {
       history: this.readAudit.all(id),
       verificationHistory: this.verification.history(id),
       approval: approval ? JSON.parse(approval.json) as {
-        registration: Registration; fields: FieldDecision[]
+        registration: Registration; fields: FieldDecision[]; automatic?: true
       } : null,
     }
   }
@@ -214,10 +222,13 @@ export class ReviewService {
       const status = this.status(id)
       const snapshot = this.verification.snapshot(registration)
       if (action === 'submit') {
-        if (status !== 'Documents uploaded' && status !== 'Corrections required') {
-          throw new ReviewConflict('Only registrations with uploaded documents or requested corrections can be submitted.')
+        if (status !== 'Documents uploaded' && status !== 'Corrections required'
+          && !(status === 'Draft' && snapshot.documents.class10 === 'matched')) {
+          throw new ReviewConflict('Only registrations with uploaded documents, a matched Class 10 record, or requested corrections can be submitted.')
         }
-        if (!snapshot.documents.total) throw new ReviewConflict('Upload a supporting document before submitting.')
+        if (!snapshot.documents.total && snapshot.documents.class10 !== 'matched') {
+          throw new ReviewConflict('Upload a supporting document or link a Class 10 record before submitting.')
+        }
         if (status === 'Corrections required' && this.readCorrection.get(id)?.version === snapshot.fingerprint) {
           throw new ReviewConflict('Update the supporting documents or extracted fields before resubmitting.')
         }
@@ -237,7 +248,7 @@ export class ReviewService {
       if (!saved || saved.fingerprint !== snapshot.fingerprint || saved.version !== command.reportVersion) {
         throw new ReviewConflict('Run verification on the current documents before making this decision.')
       }
-      if (!snapshot.documents.total || snapshot.documents.total !== snapshot.documents.completed) {
+      if (!evidenceReady(snapshot.documents)) {
         throw new ReviewConflict('Complete text extraction for all supporting documents first.')
       }
       const decisions = this.resolutions(id, saved.version)
@@ -256,13 +267,15 @@ export class ReviewService {
           decision = existing
         } else {
           const source = choice.kind === 'keep'
-            ? snapshot.input[finding.field].find(({ origin }) => origin === 'Registration form')
+            ? snapshot.input[finding.field]?.find(({ origin }) => origin === 'Registration form')
             : choice.kind === 'evidence' ? finding.sources[choice.sourceIndex] : undefined
           const value = source?.values[choice.kind === 'evidence' ? choice.valueIndex : 0]
           if (!source || !value) throw new ReviewConflict('Choose a value from the evidence or keep the current registration value.')
           decision.value = value.value
           decision.calendar = value.calendar
           decision.source = source.name
+          decision.engine = value.source
+          decision.confidence = value.confidence
           for (const [otherIndex, other] of decisions) {
             const recorded = other.decision
             if (otherIndex !== index && recorded?.field === decision.field && recorded.value !== undefined

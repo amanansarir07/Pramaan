@@ -22,11 +22,11 @@ function establishSession(request: Request, lifetime: number) {
   request.session.cookie.maxAge = lifetime
 }
 
-export function createAuthRouter(repository: AuthRepository, cookieName: string, secureCookie: boolean) {
+export function createAuthRouter(repository: AuthRepository, cookieName: string, secureCookie: boolean, combinedStaff = false) {
   const router = Router()
 
   router.get('/session', async (request, response) => {
-    const user = currentUser(request, repository)
+    const user = currentUser(request, repository, combinedStaff)
     if (request.session.userId && !user) await resetSession(request)
     if (!request.session.csrfToken) establishSession(request, anonymousLifetime)
     response.json({ user: user ?? null, csrfToken: request.session.csrfToken, expiresAt: user ? request.session.absoluteExpiresAt : null })
@@ -59,7 +59,7 @@ export function createAuthRouter(repository: AuthRepository, cookieName: string,
       request.session.save((error) => { if (error) reject(error); else resolve() })
     })
     response.json({
-      user: currentUser(request, repository) ?? null,
+      user: currentUser(request, repository, combinedStaff) ?? null,
       csrfToken: request.session.csrfToken,
       expiresAt: request.session.absoluteExpiresAt,
     })

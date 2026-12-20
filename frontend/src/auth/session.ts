@@ -9,6 +9,7 @@ export interface User {
   username: string
   displayName: string
   role: Role
+  combinedStaff?: true
 }
 
 export interface Session {
@@ -23,6 +24,10 @@ export function useAuth() {
   const auth = useContext(AuthContext)
   if (!auth) throw new Error('Authentication context is missing.')
   return auth
+}
+
+export function canWorkAs(user: User, role: 'Registration Officer' | 'Reviewer') {
+  return user.role === role || (user.role === 'Administrator' && user.combinedStaff === true)
 }
 
 export const authMessage = requestMessage

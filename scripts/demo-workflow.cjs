@@ -4,19 +4,19 @@ const { setTimeout: pause } = require('node:timers/promises')
 const { backend, registrationFor, documentsFor } = require('./demo-fixtures.cjs')
 
 const accounts = [
-  ['demo-admin', 'Administrator'],
-  ['demo-officer', 'Registration Officer'],
-  ['demo-reviewer', 'Reviewer'],
+  ['admin', 'Administrator'],
+  ['officer', 'Registration Officer'],
+  ['reviewer', 'Reviewer'],
 ]
 
-async function createDemoAccounts(database) {
+async function createDemoAccounts(database, { adminPassword } = {}) {
   const { AuthRepository } = backend('./dist/auth/repository.js')
   const { hashPassword } = backend('./dist/auth/passwords.js')
   const users = new AuthRepository(database)
   const passwords = {}
   for (const [username, role] of accounts) {
-    const password = randomBytes(18).toString('base64url')
-    const user = users.create({ username, role, displayName: `Demo ${role}` }, await hashPassword(password))
+    const password = username === 'admin' && adminPassword ? adminPassword : randomBytes(18).toString('base64url')
+    const user = users.create({ username, role, displayName: role }, await hashPassword(password))
     assert.ok(user, `Could not create ${username} in the isolated demo database.`)
     passwords[username] = password
   }

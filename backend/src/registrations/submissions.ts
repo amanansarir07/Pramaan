@@ -24,7 +24,8 @@ type Expected = { id: string; status: string; originalKey: string | null; key: s
 
 const sha256 = (value: string | Buffer) => createHash('sha256').update(value).digest('hex')
 const headerName = (value: string) => value.normalize('NFKC').trim().toLowerCase()
-const approvalFields = { studentName: 'studentFullName', schoolName: 'schoolName', dateOfBirth: 'dateOfBirth', guardianNames: 'guardianNames' } as const
+const approvalFields = { studentName: 'studentFullName', schoolName: 'schoolName', dateOfBirth: 'dateOfBirth', guardianNames: 'guardianNames',
+  studentNameNepali: 'nepaliName', symbolNumber: 'symbolNumber' } as const
 const upload = multer({ defParamCharset: 'utf8', limits: { files: 1, fileSize: 2_097_152, fields: 0 } }).single('file')
 
 function cohortKey(row: CohortRow) {
@@ -259,16 +260,26 @@ export function submissionRouter(database: DatabaseSync) {
       blockers: prerequisites(scope.items), report: previous ? JSON.parse(String(previous.report)) : null })
   })
 
-  router.get('/export', async (request, response) => {
-    const scope = cohort(request.query.cohort)
-    const items = scope.items.filter(item => item.status === 'Approved' && item.version)
-    if (!items.length) throw new ReviewConflict('There are no saved approvals to export in this cohort.')
+  async function approvedWorkbook(items: Expected[]) {
     const book = new Excel.Workbook()
     const sheet = book.addWorksheet('Submission', { views: [{ state: 'frozen', ySplit: 1 }] })
     sheet.columns = columns.map(key => ({ header: fields[key].label, width: 24, style: { numFmt: '@' } }))
     sheet.getRow(1).font = { bold: true }
     for (const item of items) sheet.addRow(columns.map(key => item.values[key]))
-    response.attachment('Pramaan-approved-submission.xlsx').send(Buffer.from(await book.xlsx.writeBuffer()))
+    return Buffer.from(await book.xlsx.writeBuffer())
+  }
+
+  router.get('/export-approved', async (_request, response) => {
+    const items = (select.all() as unknown as CohortRow[])
+      .filter(row => row.status === 'Approved' && row.version && row.snapshot).map(expected)
+    response.attachment('Pramaan-approved-registrations.xlsx').send(await approvedWorkbook(items))
+  })
+
+  router.get('/export', async (request, response) => {
+    const scope = cohort(request.query.cohort)
+    const items = scope.items.filter(item => item.status === 'Approved' && item.version)
+    if (!items.length) throw new ReviewConflict('There are no saved approvals to export in this cohort.')
+    response.attachment('Pramaan-approved-submission.xlsx').send(await approvedWorkbook(items))
   })
 
   router.post('/check', receive, async (request, response) => {

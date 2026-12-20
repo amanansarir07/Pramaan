@@ -1,10 +1,12 @@
 import Sanscript from '@indic-transliteration/sanscript'
-import { fieldNames, type FieldName } from '../ocr/candidates.js'
+import { additionalFields, fieldNames, type FieldName } from '../ocr/candidates.js'
 import { comparableDate, latinDigits } from './dates.js'
+import { evidenceConcerns } from './evidence-quality.js'
 import type { EvidenceSource, Finding, VerificationStatus } from './types.js'
 
 type Comparison = Pick<Finding, 'status' | 'reason' | 'action'> & { aiEligible?: true }
-export type VerificationInput = Record<FieldName, EvidenceSource[]>
+export type VerificationInput = Record<Exclude<FieldName, (typeof additionalFields)[number]>, EvidenceSource[]>
+  & Partial<Record<(typeof additionalFields)[number], EvidenceSource[]>>
 export type DraftFinding = Finding & { aiEligible?: true }
 
 function outcome(status: VerificationStatus, reason: string, action: string, aiEligible?: true): Comparison {
@@ -114,6 +116,13 @@ function comparePair(field: FieldName, left: EvidenceSource, right: EvidenceSour
   const a = values(left)
   const b = values(right)
   if (field === 'referenceNumber') return compareReferences(left, right, a, b)
+  if (field === 'symbolNumber' || field === 'registrationNumber') {
+    if (a.length !== 1 || b.length !== 1) return outcome('Possible mismatch', 'Multiple identifier values were extracted.',
+      'Read the original and choose the identifier that was printed.')
+    return a[0] === b[0]
+      ? outcome('Match', 'The printed identifiers match after normalization.', align)
+      : outcome('Mismatch', 'The printed identifiers differ.', 'Compare the original identifiers before approving.')
+  }
   if (field === 'guardianNames') {
     if (a.length === b.length && a.every((value, index) => value === b[index])) {
       return outcome('Match', 'The same guardian names appear in both sources.', align)
@@ -136,20 +145,41 @@ export function verify(input: VerificationInput): DraftFinding[] {
   const findings: DraftFinding[] = []
   const additionalGaps: DraftFinding[] = []
   for (const field of fieldNames) {
-    const sources = input[field]
+    const sources = input[field] ?? []
+    const optional = (additionalFields as readonly FieldName[]).includes(field)
+    if (optional && !sources.some(source => source.documentId && source.values.length)) continue
+    for (const source of sources) {
+      const reasons = evidenceConcerns(field, source.values)
+      if (reasons.length) {
+        additionalGaps.push({ field, sources: [source], ...outcome('Possible mismatch', reasons.join('. ') + '.',
+          'Read the original and choose the correct value. The reported confidence is advisory.') })
+      }
+    }
     const available = sources.filter(({ values }) => values.length > 0)
     if (available.length < 2) {
+      if (optional) {
+        findings.push({ field, sources: available, ...outcome('Possible mismatch', 'Only one source provides this value.',
+          'Confirm the printed value before recording it in the approval.') })
+        continue
+      }
       findings.push({ field, sources, ...outcome('Insufficient information',
         'Fewer than two sources contain a value for this field.', 'Provide or confirm the value in a second relevant source.') })
       continue
     }
 
+    const firstComparison = findings.length
     for (let i = 0; i < available.length - 1; i += 1) {
       for (let j = i + 1; j < available.length; j += 1) {
         const left = available[i]
         const right = available[j]
         findings.push({ field, sources: [left, right], ...comparePair(field, left, right) })
       }
+    }
+    if (optional && !available.some(source => source.origin === 'Registration form') &&
+        findings.slice(firstComparison).every(finding => finding.status === 'Match')) {
+      findings.push({ field, sources: available, ...outcome('Possible mismatch',
+        'The sources agree, but this value is not present in the registration form.',
+        'Confirm the printed value before including it in the approval.') })
     }
     const missing = sources.filter(({ values }) => values.length === 0)
     if (missing.length > 0) {
@@ -160,4 +190,20 @@ export function verify(input: VerificationInput): DraftFinding[] {
   }
   // Existing resolutions refer to finding positions. Keep comparison positions stable when adding coverage gaps.
   return [...findings, ...additionalGaps]
+}
+
+export function verifyEvidence(snapshot: { input: VerificationInput; historical: VerificationInput; documents: { total: number } }) {
+  const findings = snapshot.documents.total ? verify(snapshot.input) : []
+  for (const field of fieldNames) {
+    const sources = snapshot.historical[field]
+    if (sources?.length !== 2) continue
+    const [current, prior] = sources
+    const comparison = current.values.length && prior.values.length
+      ? comparePair(field, current, prior)
+      : outcome('Insufficient information', 'The Grade 12 registration or Class 10 record is missing this value.',
+        'Check the source records and confirm whether the missing value can be supplied.')
+    // The institutional baseline comparison stays local and deterministic.
+    findings.push({ field, sources, status: comparison.status, reason: comparison.reason, action: comparison.action })
+  }
+  return findings
 }

@@ -3,6 +3,7 @@ import { Button, ButtonLink } from '../components/Button'
 import { Field } from '../components/Field'
 import { Alert, LoadingState, LoadError, StatusBadge } from '../components/Feedback'
 import { api } from '../lib/api'
+import { extractionLabel } from './verificationLabels'
 import { documentError } from './documentUploads'
 import './ocr.css'
 
@@ -12,13 +13,53 @@ const fields = [
   { name: 'guardianNames', label: 'Parent or guardian names' },
   { name: 'schoolName', label: 'School name' },
   { name: 'referenceNumber', label: 'Document reference number' },
+  { name: 'studentNameNepali', label: 'Student name in Nepali' },
+  { name: 'symbolNumber', label: 'SEE symbol number' },
+  { name: 'registrationNumber', label: 'Registration number' },
 ] as const
 
 type Field = (typeof fields)[number]['name']
 type Calendar = 'BS' | 'AD' | 'Unknown'
 type ReviewFields = Record<Field, string> & { dateCalendar: Calendar }
-type Candidate = { value: string; page: number; calendar?: Calendar; source?: string }
+type Candidate = { value: string; page: number; calendar?: Calendar; source?: string; confidence?: number; quote?: string }
 type Review = { revision: number; fields: ReviewFields; reviewedAt: string }
+
+type ImageCandidate = { field: Field; value: string; quote: string; region: 'top' | 'middle' | 'bottom' }
+
+function ImageTrial({ path }: { path: string }) {
+  const [confirmed, setConfirmed] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [candidates, setCandidates] = useState<ImageCandidate[]>()
+
+  async function readImage() {
+    setBusy(true)
+    setError('')
+    setCandidates(undefined)
+    try {
+      const result = await api.post<{ candidates: ImageCandidate[] }>(path + '/vision', { synthetic: true },
+        { signal: AbortSignal.timeout(22000) })
+      setCandidates(result.candidates)
+    } catch (failure) {
+      setError(documentError(failure, 'Image reading is unavailable. Continue with the original document and local OCR.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <section aria-labelledby="vision-trial">
+    <h3 id="vision-trial">Synthetic image trial</h3>
+    <p>The configured provider receives this image. Compare every candidate with the original before recording a correction.</p>
+    <label><input type="checkbox" checked={confirmed} disabled={busy}
+      onChange={event => setConfirmed(event.target.checked)} /> This image contains fictional information only</label>
+    <div className="registration-actions"><Button busy={busy} disabled={!confirmed} onClick={() => void readImage()}>Read image with AI</Button></div>
+    {error && <Alert>{error}</Alert>}
+    {candidates && (candidates.length ? <dl className="ocr-fields">{candidates.map((candidate, index) => <div key={index}>
+      <dt>{fields.find(({ name }) => name === candidate.field)?.label}</dt>
+      <dd>{candidate.value}<small>Page 1 ? {candidate.region} ? Provider quote: {candidate.quote}</small></dd>
+    </div>)}</dl> : <p>The provider returned no readable fields.</p>)}
+  </section>
+}
 
 interface Extraction {
   originalName: string
@@ -29,6 +70,8 @@ interface Extraction {
   candidates: Partial<Record<Field, Candidate[]>>
   error: string | null
   reviewEnabled: boolean
+  visionAvailable?: boolean
+  vision?: { state: string; note: string } | null
   readOnly: boolean
   review: Review | null
 }
@@ -84,10 +127,12 @@ function CandidateFields({ candidates }: { candidates: Extraction['candidates'] 
         <div key={name}>
           <dt>{label}</dt>
           <dd>
-            {candidates[name]?.length ? candidates[name].map((candidate) => (
-              <span className="ocr-candidate" key={`${candidate.value}-${candidate.calendar ?? ''}`}>
+            {candidates[name]?.length ? candidates[name].map((candidate, index) => (
+              <span className="ocr-candidate" key={index}>
                 {candidate.value}
-                <small>Page {candidate.page}{candidate.source ? ' / ' + candidate.source : ''}{candidate.calendar ? ` · ${calendarNames[candidate.calendar]}` : ''}</small>
+                <small>{['Page ' + candidate.page, extractionLabel(candidate),
+                  candidate.calendar && calendarNames[candidate.calendar], candidate.quote && 'Quoted by vision: ' + candidate.quote]
+                  .filter(Boolean).join(' / ')}</small>
               </span>
             )) : <span className="muted">No candidate found</span>}
           </dd>
@@ -261,6 +306,8 @@ export default function RegistrationOcr({ registrationId, documentId }: { regist
                 {!result.readOnly && <Button onClick={() => void retry()} busy={retrying}>Retry extraction</Button>}
               </div>
             )}
+            {result.vision && result.vision.state !== 'Unavailable' && <p className="muted">{result.vision.note}</p>}
+            {result.visionAvailable && result.reviewEnabled && <ImageTrial path={ocrPath} />}
             {result.status === 'Completed' && (
               <>
                 <p className="muted">Compare these values with the document before saving corrections.</p>

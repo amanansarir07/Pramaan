@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { createCanvas } from '@napi-rs/canvas'
 import { imageSize } from 'image-size'
 import { createWorker, OEM, PSM, type Worker } from 'tesseract.js'
-import { extractCandidates, fieldNames } from './candidates.js'
+import { extractCandidates, baseFields } from './candidates.js'
 import type { PageExtraction } from './repository.js'
 
 export class ExtractionFailure extends Error {}
@@ -20,6 +20,21 @@ async function startWorker(langPath: string) {
     await copyFile(join(root, '4.0.0_best_int', `${code}.traineddata.gz`), join(langPath, `${code}.traineddata.gz`))
   }
   return createWorker(languages, OEM.LSTM_ONLY, { langPath, cacheMethod: 'none', errorHandler: () => {} })
+}
+
+export async function openPdf(content: Uint8Array) {
+  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
+  const pdfRoot = dirname(require.resolve('pdfjs-dist/package.json')).replaceAll('\\', '/')
+  const task = getDocument({
+    data: Uint8Array.from(content),
+    standardFontDataUrl: pdfRoot + '/standard_fonts/',
+    cMapUrl: pdfRoot + '/cmaps/',
+    wasmUrl: pdfRoot + '/wasm/',
+    useWorkerFetch: false,
+    useSystemFonts: false,
+    maxImageSize: maxImagePixels,
+  })
+  return task
 }
 
 export async function extractDocument(content: Uint8Array, mediaType: string): Promise<PageExtraction[]> {
@@ -61,17 +76,8 @@ export async function extractDocument(content: Uint8Array, mediaType: string): P
       return pages
     }
 
-    const { getDocument, OPS } = await import('pdfjs-dist/legacy/build/pdf.mjs')
-    const pdfRoot = dirname(require.resolve('pdfjs-dist/package.json')).replaceAll('\\', '/')
-    const task = getDocument({
-      data: content,
-      standardFontDataUrl: pdfRoot + '/standard_fonts/',
-      cMapUrl: pdfRoot + '/cmaps/',
-      wasmUrl: pdfRoot + '/wasm/',
-      useWorkerFetch: false,
-      useSystemFonts: false,
-      maxImageSize: maxImagePixels,
-    })
+    const { OPS } = await import('pdfjs-dist/legacy/build/pdf.mjs')
+    const task = await openPdf(content)
     try {
       let pdf
       try {
@@ -103,7 +109,7 @@ export async function extractDocument(content: Uint8Array, mediaType: string): P
           const embedded = /[\p{L}\p{N}]/u.test(text)
           if (embedded) {
             const fields = extractCandidates([{ page, text }])
-            const incomplete = fieldNames.some(field => !fields[field]?.length)
+            const incomplete = baseFields.some(field => !fields[field]?.length)
             const raster = incomplete && (await pdfPage.getOperatorList()).fnArray.some(op =>
               op === OPS.paintImageXObject || op === OPS.paintInlineImageXObject ||
               op === OPS.paintImageXObjectRepeat || op === OPS.paintInlineImageXObjectGroup)

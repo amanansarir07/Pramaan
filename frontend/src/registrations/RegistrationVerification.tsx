@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { useAuth } from '../auth/session'
+import { canWorkAs, useAuth } from '../auth/session'
 import { Button } from '../components/Button'
 import { Alert, EmptyState, LoadError, LoadingState, StatusBadge } from '../components/Feedback'
 import { api } from '../lib/api'
 import { useApiQuery } from '../lib/useApiQuery'
 import { documentError } from './documentUploads'
 import type { RegistrationStatus } from './registrations'
-import { calendarLabels, fieldLabels } from './verificationLabels'
-import { useExtractionProgress, verificationSubmitted, type EvidenceProgress } from './verificationReadiness'
+import { calendarLabels, extractionLabel, fieldLabels } from './verificationLabels'
+import { evidenceReady, useExtractionProgress, verificationSubmitted, type EvidenceProgress } from './verificationReadiness'
 import './verification.css'
 
 const statuses = ['Match', 'Possible mismatch', 'Mismatch', 'Insufficient information'] as const
@@ -23,7 +23,7 @@ export interface Source {
   name: string
   documentId?: string
   origin: string
-  values: { value: string; calendar?: keyof typeof calendarLabels; page?: number; pageConfidence: number | null }[]
+  values: { value: string; calendar?: keyof typeof calendarLabels; page?: number; pageConfidence: number | null; source?: string; confidence?: number; quote?: string }[]
 }
 
 export interface Finding {
@@ -67,9 +67,12 @@ function SourceEvidence({ source, registrationId }: { source: Source; registrati
             <li key={index} className="verification-value">
               <span>{value.value}</span>
               <small>
-                {value.calendar && `${calendarLabels[value.calendar]} · `}
-                {value.page !== undefined && `Page ${value.page} · `}
-                {value.pageConfidence === null ? 'No OCR confidence available' : `Page OCR confidence ${value.pageConfidence}%`}
+                {[
+                  value.calendar && calendarLabels[value.calendar],
+                  value.page !== undefined && 'Page ' + value.page,
+                  extractionLabel(value),
+                  value.quote && 'Quoted by vision: ' + value.quote,
+                ].filter(Boolean).join(' / ')}
               </small>
             </li>
           ))}
@@ -94,7 +97,7 @@ export function VerificationFinding({ finding, registrationId, children }: {
       {finding.sources.length > 0 && (
         <ul className="verification-evidence" aria-label="Source values">
           {finding.sources.map((source) => (
-            <SourceEvidence key={source.documentId ?? 'registration'} source={source} registrationId={registrationId} />
+            <SourceEvidence key={source.documentId ?? source.origin} source={source} registrationId={registrationId} />
           ))}
         </ul>
       )}
@@ -110,7 +113,12 @@ const publishedDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', 
 export function ExtractionProgress({ documents, registrationId }: { documents: EvidenceProgress; registrationId: string }) {
   return (
     <>
-      <p role="status">{documents.completed} of {documents.total} supporting documents have completed extraction.</p>
+      {documents.class10 && <p role="status">{documents.class10 === 'matched'
+        ? 'Class 10 record matched by school and Student ID.'
+        : 'No Class 10 record found for this school and Student ID.'}</p>}
+      {(documents.total > 0 || documents.class10 !== 'matched') && <p role="status">
+        {documents.completed} of {documents.total} supporting documents have completed extraction.
+      </p>}
       {(documents.failed ?? []).map(({ documentId, name }) => (
         <p key={documentId}>Extraction failed for{' '}
           <a className="documents-action" href={`#registrations/${registrationId}/documents/${documentId}/ocr`}>{name}</a>.
@@ -132,7 +140,7 @@ export default function RegistrationVerification({ registrationId }: { registrat
   const [filter, setFilter] = useState('Needs attention')
   const state = latest ?? (query.status === 'ready' ? query.data : undefined)
   const submitted = Boolean(state && verificationSubmitted(state.status))
-  const ready = Boolean(state?.documents.total && state.documents.total === state.documents.completed)
+  const ready = Boolean(state && evidenceReady(state.documents))
   useExtractionProgress(path, submitted && !ready && !running, setLatest)
 
   useEffect(() => { heading.current?.focus() }, [])
@@ -164,7 +172,7 @@ export default function RegistrationVerification({ registrationId }: { registrat
           <h1 ref={heading} tabIndex={-1}>Cross-document verification</h1>
           <p>Compare fields across sources. A match shows agreement between records.</p>
         </div>
-        {submitted && user.role === 'Reviewer' && (
+        {submitted && canWorkAs(user, 'Reviewer') && (
           <Button variant="primary" onClick={() => void run()} disabled={!ready} busy={running}>
             {running ? 'Comparing…' : 'Run verification'}
           </Button>
@@ -205,7 +213,7 @@ export default function RegistrationVerification({ registrationId }: { registrat
             </div>
             {!report ? <EmptyState title="No verification findings yet"
               description={!submitted ? 'Submit the registration to start verification.' : ready
-                ? 'Run verification to compare information across documents.' : 'Verification opens when extraction finishes.'} />
+                ? 'Run verification to compare the available evidence.' : 'Verification opens when extraction finishes.'} />
               : shown.length ? (
                 <ul>{shown.map((finding, index) => <VerificationFinding key={index} finding={finding} registrationId={registrationId} />)}</ul>
               ) : <EmptyState title={filter === 'Needs attention' ? 'No discrepancies or evidence gaps found' : 'No findings match this filter'}

@@ -43,7 +43,7 @@ The current automated suite passed 18 checks on the compiled backend, including 
 
 ### 1. Agree on one school template and registration model
 
-- [ ] Choose one synthetic SEE-to-Grade-11 enrollment example. Confirm the actual school's headers and which values it needs checked. Treat sample columns as provisional.
+- [ ] Choose one synthetic Grade 12 registration example. Confirm the actual school's headers and which values it needs checked. Treat sample columns as provisional.
 - [ ] Keep the internal UUID. Add school or cohort scope, an external student identifier, a separate academic registration or symbol number where applicable, date of birth with an explicit calendar, and the contact needed for outreach. Add guardian and bilingual name fields when the template requires them.
 - [ ] Preserve original spelling, scripts, leading zeros and date representations alongside normalized comparison values. Label current and previous schools separately. Treat reference numbers according to what they identify. Preserve older registrations with unknown values.
 - [ ] Extend form-to-document comparison beyond student and school names. Grade and academic year currently contribute to change detection only. Add relevant academic checks where evidence supports them. [Registration model](backend/src/registrations/repository.ts) · [Comparison inputs](backend/src/verification/repository.ts)
@@ -103,7 +103,7 @@ The local demo now covers Excel import, bulk document assignment, account-free s
 
 ## Recommended 24-hour demonstration scope
 
-Use one template, one synthetic class and one complete correction journey. Show the actual spreadsheet at both ends. Keep the missed date, duplicate name and incomplete scan as separate cases. The current sample uses Grade 7 and a 2024 birth date in 2026. Replace that combination with age-consistent fictional high-school data and distinct names. Keep calendar conversion examples as separate test fixtures. [Current fixtures](scripts/demo-fixtures.cjs)
+Use one template, one synthetic class and one complete correction journey. Show the actual spreadsheet at both ends. Keep the missed date, duplicate name and incomplete scan as separate cases. The current demo uses fictional Grade 12 registration records with distinct student names. Keep calendar conversion examples as separate test fixtures. [Current fixtures](scripts/demo-fixtures.cjs)
 
 If time is constrained, prioritize one correctly matched document, one ambiguous match, one working student link, one approved field change and one deliberately outdated final file. Demonstrate a scheduled follow-up in a local outbox. Count a real SMS send or live multimodal extraction as complete only after it has been exercised. This is a suggested scope, not a delivery-time estimate.
 

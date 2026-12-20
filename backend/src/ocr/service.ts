@@ -1,9 +1,12 @@
 import { fork } from 'node:child_process'
 import { join } from 'node:path'
-import { extractCandidates } from './candidates.js'
+import type { Candidates } from './candidates.js'
+import type { VisionStatus } from './vision-pipeline.js'
 import type { OcrRepository, PageExtraction } from './repository.js'
 
-function runExtraction(input: { content: Uint8Array; mediaType: string }): Promise<PageExtraction[]> {
+type WorkerExtraction = { phase?: 'local'; pages?: PageExtraction[]; candidates?: Candidates; error?: string; visionStatus?: VisionStatus }
+
+function runExtraction(input: { content: Uint8Array; mediaType: string; categoryId?: string }): Promise<WorkerExtraction> {
   const sourceMode = __filename.endsWith('.ts')
   const child = fork(join(__dirname, sourceMode ? 'worker.ts' : 'worker.js'), [], {
     execArgv: sourceMode ? ['--import', 'tsx'] : [],
@@ -11,14 +14,20 @@ function runExtraction(input: { content: Uint8Array; mediaType: string }): Promi
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
   })
   let timer: ReturnType<typeof setTimeout>
-  return new Promise<PageExtraction[]>((resolve, reject) => {
-    timer = setTimeout(() => reject(new Error('Text extraction timed out. Try a shorter PDF or a smaller image.')), 120_000)
-    const unavailable = () => reject(new Error('The local OCR worker could not complete this extraction.'))
+  return new Promise<WorkerExtraction>((resolve, reject) => {
+    let local: WorkerExtraction | undefined
+    function interrupted(reason: string) {
+      if (local) {
+        resolve({ ...local, visionStatus: { state: 'Fallback', note: 'Vision did not finish. Showing local extraction.' } })
+      } else reject(new Error(reason))
+    }
+    timer = setTimeout(() => interrupted('Text extraction timed out. Try a shorter PDF or a smaller image.'), 150_000)
+    const unavailable = () => interrupted('The extraction worker could not complete this document.')
     child.once('error', unavailable)
     child.once('exit', unavailable)
-    child.once('message', (message: { pages?: PageExtraction[]; error?: string }) => {
-      if (message.pages) resolve(message.pages)
-      else reject(new Error(message.error ?? 'Text extraction failed for this file.'))
+    child.on('message', (message: WorkerExtraction) => {
+      if (message.phase === 'local') local = message
+      else resolve(message)
     })
     child.send(input, (error) => { if (error) unavailable() })
   }).finally(() => {
@@ -36,14 +45,16 @@ export function startOcrService(repository: OcrRepository) {
     const { documentId, attemptId } = job
     const input = repository.readInput(documentId)
     if (!input) return
-    let pages: PageExtraction[]
     try {
-      pages = await runExtraction(input)
+      const result = await runExtraction(input)
+      if (!result.pages || !result.candidates) {
+        repository.fail(documentId, attemptId, result.error ?? 'Text extraction failed.', result.visionStatus)
+        return
+      }
+      repository.complete(documentId, attemptId, result.pages, result.candidates, result.visionStatus)
     } catch (error) {
       repository.fail(documentId, attemptId, error instanceof Error ? error.message : 'Text extraction failed.')
-      return
     }
-    repository.complete(documentId, attemptId, pages, extractCandidates(pages))
   }
 
   function tick() {

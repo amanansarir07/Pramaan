@@ -21,14 +21,14 @@
 }
 
 .registration-primary {
-  background: #166d65;
-  border: 1px solid #166d65;
+  background: var(--accent);
+  border: 1px solid var(--accent);
   color: white;
   cursor: pointer;
 }
 
 .registration-primary:hover {
-  background: #125a54;
+  background: var(--accent-hover);
 }
 
 .registration-primary:disabled {
@@ -61,25 +61,25 @@
   width: 100%;
   min-height: 44px;
   padding: 8px 11px;
-  border: 1px solid #a6b3af;
+  border: 1px solid var(--control-border);
   border-radius: 6px;
-  color: #182b3e;
+  color: var(--ink);
   background: #fff;
   font-size: 16px;
 }
 
 .registration-field input:focus-visible,
 .registration-table-scroll:focus-visible {
-  outline: 2px solid #16776e;
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
 .registration-field input[aria-invalid="true"] {
-  border-color: #a1362c;
+  border-color: var(--danger-ink);
 }
 
 .registration-field input:disabled {
-  background: #f7f7f4;
+  background: var(--surface-warm);
 }
 
 .registration-hint,
@@ -89,12 +89,12 @@
 }
 
 .registration-hint {
-  color: #5f6c72;
+  color: var(--ink-muted);
 }
 
 .registration-input-error,
 .registration-form-error {
-  color: #952e24;
+  color: var(--danger-ink);
 }
 
 .registration-form-error,
@@ -107,14 +107,14 @@
 
 .registration-form-error {
   margin-top: 16px;
-  background: #fcf0ed;
+  background: var(--danger-surface);
 }
 
 .registration-success {
   margin-bottom: 18px;
-  border: 1px solid #c7e3d7;
-  color: #185640;
-  background: #eaf5ef;
+  border: 1px solid var(--border);
+  color: var(--ink);
+  background: var(--surface-muted);
 }
 
 .registration-form-actions {
@@ -124,7 +124,7 @@
   gap: 10px;
   margin-top: 22px;
   padding-top: 18px;
-  border-top: 1px solid #e3e6e3;
+  border-top: 1px solid var(--border);
 }
 
 .registration-list {
@@ -135,7 +135,7 @@
 .registration-list-heading {
   min-height: 68px;
   padding: 12px 24px;
-  border-bottom: 1px solid #e3e6e3;
+  border-bottom: 1px solid var(--border);
 }
 
 .registration-list-message {
@@ -185,13 +185,13 @@
 }
 
 .registration-table thead {
-  background: #fcfbf8;
-  color: #465963;
+  background: var(--surface-warm);
+  color: var(--ink-muted);
   font-size: 13px;
 }
 
 .registration-table tbody tr {
-  border-top: 1px solid #e3e6e3;
+  border-top: 1px solid var(--border);
 }
 
 .registration-table tbody th {
@@ -201,7 +201,7 @@
 .registration-school {
   display: block;
   margin-top: 3px;
-  color: #5f6c72;
+  color: var(--ink-muted);
   font-size: 13px;
   font-weight: 400;
 }
@@ -210,8 +210,8 @@
   display: inline-block;
   padding: 4px 9px;
   border-radius: 4px;
-  background: #eaf3ef;
-  color: #16645b;
+  background: var(--accent-soft);
+  color: var(--accent);
   font-size: 12px;
   font-weight: 600;
 }
@@ -220,7 +220,7 @@
 .overview-registrations-link,
 .registration-table a,
 .registration-success a {
-  color: #166d65;
+  color: var(--accent);
   font-weight: 600;
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -247,13 +247,13 @@
 }
 
 .registration-detail-fields {
-  border-top: 1px solid #e3e6e3;
+  border-top: 1px solid var(--border);
   padding-top: 18px;
   font-size: 14px;
 }
 
 .registration-detail-fields dt {
-  color: #5f6c72;
+  color: var(--ink-muted);
 }
 
 .registration-detail-id {
@@ -321,7 +321,7 @@
 .import-preview { max-height: 38dvh; overflow: auto; margin: 0; padding: 0; list-style: none; }
 .import-preview li { border-top: 1px solid var(--border); padding: var(--space-3) 0; }
 .import-preview summary { cursor: pointer; }
-.import-preview li > p { color: #933521; }
+.import-preview li > p { color: var(--danger-ink); }
 
 .inbox-panel { margin-bottom: var(--space-4); padding: var(--space-4); overflow-wrap: anywhere; }
 .inbox-list { list-style: none; padding: 0; margin: 0; }
@@ -342,3 +342,41 @@
 .submission-blockers { margin-block: var(--space-3); }
 .submission-blockers summary { cursor: pointer; }
 .submission-blockers code { overflow-wrap: anywhere; }
+.class10-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.875rem 1.25rem;
+  border-bottom: 1px solid var(--line, #dedede);
+}
+
+.class10-filters a {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.class10-filters a[aria-current='page'] {
+  border-color: currentColor;
+}
+
+.class10-filters span {
+  font-variant-numeric: tabular-nums;
+  padding-inline-start: 0.25rem;
+}
+
+.class10-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.625rem;
+  margin-top: 0.25rem;
+}
+
+.sms-preview {
+  border: 1px solid var(--line, #dedede);
+  border-radius: 0.75rem;
+  padding: 1rem;
+  max-width: 36rem;
+}

@@ -42,8 +42,8 @@ test('Catalyst scenarios run via authenticated HTTP and the real extraction work
   const anonymous = apiClient(base, 'http://localhost:5173')
   const officer = apiClient(base, 'http://localhost:5173')
   const reviewer = apiClient(base, 'http://localhost:5173')
-  const staff = await signIn(reviewer, 'demo-reviewer', passwords['demo-reviewer'])
-  await signIn(officer, 'demo-officer', passwords['demo-officer'])
+  const staff = await signIn(reviewer, 'reviewer', passwords['reviewer'])
+  await signIn(officer, 'officer', passwords['officer'])
   await t.test('Excel imports preserve identity, reject invalid batches and compare dates with two documents', async () => {
     const Excel = require('exceljs')
     const root = '/registrations/imports'
@@ -52,12 +52,13 @@ test('Catalyst scenarios run via authenticated HTTP and the real extraction work
     await reviewer(root + '/save', { method: 'POST', status: 403 })
     const book = new Excel.Workbook()
     await book.xlsx.load(await (await officer(root + '/template')).arrayBuffer())
+    assert.equal(book.worksheets[0].name, 'Grade 12')
     const sheet = book.addWorksheet('Cohort')
     sheet.addRow(['Synthetic test only'])
     const mapping = { studentId: 1, schoolName: 2, grade: 3, academicYear: 4, studentFullName: 5, dateOfBirth: 6, dateCalendar: 7 }
     sheet.addRow(Object.keys(mapping))
     const student = registrationFor(scenarios[0])
-    const row = ['001', student.schoolName, 11, 2026, student.studentFullName, '2010-04-15', 'AD']
+    const row = ['001', student.schoolName, 12, 2026, student.studentFullName, '2010-04-15', 'AD']
     sheet.addRow(row)
     sheet.addRow([...row])
     async function send(action, status = 200) {
@@ -217,7 +218,7 @@ test('Catalyst scenarios run via authenticated HTTP and the real extraction work
     const replaced = await issue(secondPath)
     const stale = await issue(secondPath)
     assert.equal((await student(replaced.token)).status, 410)
-    await officer('/registrations/' + second.id, { method: 'PUT', data: { ...baseData, grade: '12' } })
+    await officer('/registrations/' + second.id, { method: 'PUT', data: { ...baseData, grade: '12 Science' } })
     assert.equal((await student(stale.token)).status, 410)
     const { token: secondToken } = await issue(secondPath)
     const view = await (await student(firstToken, {}, '?registrationId=' + second.id)).json()
@@ -316,7 +317,7 @@ test('Catalyst scenarios run via authenticated HTTP and the real extraction work
       { code: 'FINAL-B', studentFullName: 'Synthetic Final B', studentId: '00042', date: '2010-04-14' },
     ]
     for (const fixture of fixtures) {
-      sheet.addRow([fixture.studentId, fixture.studentFullName, 'Synthetic Final Academy', '11', '2026', '', '', '', fixture.date, 'AD'])
+      sheet.addRow([fixture.studentId, fixture.studentFullName, 'Synthetic Final Academy', '12', '2026', '', '', '', fixture.date, 'AD'])
     }
     const input = new FormData()
     input.set('file', new Blob([await original.xlsx.writeBuffer()]), 'original-cohort.xlsx')
@@ -387,11 +388,11 @@ test('Catalyst scenarios run via authenticated HTTP and the real extraction work
     const ambiguous = await check(final, 'missing-calendar.xlsx')
     assert.ok(ambiguous.issues.some(issue => issue.code === 'ambiguous-date' && issue.cell === 'J2'))
     exported.getCell('J2').value = 'AD'
-    exported.getCell('D2').value = { formula: '5+6', result: 11 }
+    exported.getCell('D2').value = { formula: '5+7', result: 12 }
     assert.ok((await check(final, 'formula.xlsx')).issues.some(issue => issue.code === 'unsupported-cell' && issue.cell === 'D2'))
-    exported.getCell('D2').value = '11'
+    exported.getCell('D2').value = '12'
     exported.addRow(exported.getRow(2).values.slice(1))
-    exported.addRow(['99999', 'Synthetic Extra', 'Synthetic Final Academy', '11', '2026'])
+    exported.addRow(['99999', 'Synthetic Extra', 'Synthetic Final Academy', '12', '2026'])
     const extra = await check(final, 'duplicate-and-extra.xlsx')
     assert.ok(extra.issues.some(issue => issue.code === 'duplicate-row' && issue.cell === 'A4'))
     assert.ok(extra.issues.some(issue => issue.code === 'extra-row' && issue.cell === 'A5'))

@@ -2,7 +2,7 @@
   display: grid;
   gap: 3px;
   margin-bottom: 16px;
-  color: #465963;
+  color: var(--ink-muted);
   font-size: 14px;
 }
 
@@ -10,8 +10,8 @@
   margin-bottom: 14px;
   padding: 10px 14px;
   border-radius: 6px;
-  background: #faf0e8;
-  color: #7d4522;
+  background: var(--warning-surface);
+  color: var(--warning-ink);
   font-size: 14px;
 }
 
@@ -31,7 +31,7 @@
 .verification-panel-heading {
   justify-content: space-between;
   padding: 16px 24px;
-  border-bottom: 1px solid #e3e6e3;
+  border-bottom: 1px solid var(--border);
 }
 
 .verification-item-heading {
@@ -44,14 +44,14 @@
 
 .verification-filter select {
   padding: 7px 10px;
-  border: 1px solid #a6b3af;
+  border: 1px solid var(--control-border);
   border-radius: 6px;
   background: #fff;
-  color: #182b3e;
+  color: var(--ink);
 }
 
 .verification-filter select:focus-visible {
-  outline: 2px solid #16776e;
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
@@ -65,7 +65,7 @@
 }
 
 .verification-finding + .verification-finding {
-  border-top: 1px solid #e3e6e3;
+  border-top: 1px solid var(--border);
 }
 
 .verification-item-heading h3 {
@@ -76,25 +76,25 @@
 .verification-badge {
   padding: 3px 8px;
   border-radius: 4px;
-  background: #edf1f2;
-  color: #425965;
+  background: var(--surface-muted);
+  color: var(--ink-muted);
   font-size: 12px;
   font-weight: 600;
 }
 
 .verification-badge[data-status="Match"] {
-  background: #eaf3ef;
-  color: #16645b;
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .verification-badge[data-status="Possible mismatch"] {
-  background: #faf0e8;
-  color: #7d4522;
+  background: var(--warning-surface);
+  color: var(--warning-ink);
 }
 
 .verification-badge[data-status="Mismatch"] {
-  background: #fcf0ed;
-  color: #952e24;
+  background: var(--danger-surface);
+  color: var(--danger-ink);
 }
 
 .verification-evidence {
@@ -106,13 +106,13 @@
 
 .verification-source {
   padding: 10px 12px;
-  border-left: 2px solid #dae4df;
-  background: #fcfbf8;
+  border-left: 2px solid var(--border);
+  background: var(--surface-warm);
   overflow-wrap: anywhere;
 }
 
 .verification-source a {
-  color: #166d65;
+  color: var(--accent);
   font-weight: 600;
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -121,7 +121,7 @@
 .verification-origin,
 .verification-value small {
   display: block;
-  color: #5f6c72;
+  color: var(--ink-muted);
   font-size: 12px;
 }
 

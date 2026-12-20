@@ -16,6 +16,7 @@ import type { DocumentCategory } from './documents/categories.js'
 import type { SqliteDocumentRepository } from './documents/repository.js'
 import { createDocumentsRouter } from './documents/router.js'
 import type { OcrRepository } from './ocr/repository.js'
+import { createVisionReader } from './ocr/vision.js'
 import { createOcrRouter } from './ocr/router.js'
 import type { RegistrationRepository } from './registrations/repository.js'
 import { createRegistrationsRouter } from './registrations/router.js'
@@ -26,6 +27,7 @@ import { approvedMessage, ReviewConflict, type ReviewService } from './review/se
 import type { VerificationAiProvider } from './verification/ai.js'
 import type { VerificationRepository } from './verification/repository.js'
 import { createVerificationRouter } from './verification/router.js'
+import { demoResetRouter } from './registrations/demo-reset.js'
 
 const handleError: ErrorRequestHandler = (error: unknown, _request, response, next) => {
   if (response.headersSent) {
@@ -61,6 +63,7 @@ export function createApp(
   verification: VerificationRepository,
   review: ReviewService,
   ai?: VerificationAiProvider,
+  allowDemoReset = false,
 ) {
   const app = express()
   app.disable('x-powered-by')
@@ -86,17 +89,20 @@ export function createApp(
   const sessions = createSession(database, authConfig)
   const csrf = csrfProtection(authConfig.origin)
   app.use('/api', sessions.middleware)
-  app.use('/api/auth', csrf, createAuthRouter(users, sessions.name, authConfig.secure))
+  app.use('/api/auth', csrf, createAuthRouter(users, sessions.name, authConfig.secure, authConfig.combinedStaff))
+  if (allowDemoReset && authConfig.combinedStaff && !authConfig.secure) {
+    app.use('/api/demo-reset', authenticate(users, true), permit('Administrator'), csrf, demoResetRouter(database))
+  }
   app.use('/api/users', authenticate(users), permit('Administrator'), csrf, createAdminRouter(users))
   const records = express.Router()
-  records.use(authenticate(users), permit('Registration Officer', 'Reviewer'), csrf)
+  records.use(authenticate(users, authConfig.combinedStaff), permit('Registration Officer', 'Reviewer'), csrf)
   records.use('/submissions', submissionRouter(database))
   records.use(followUpRouter(database))
   records.use(studentReview.staff)
   records.use('/document-inbox', permit('Registration Officer'), documentInboxRouter(database, categories))
-  records.use('/imports', permit('Registration Officer'), importRouter(database))
+  records.use('/imports', permit('Registration Officer'), importRouter(database, studentReview.smsAvailable))
   records.use(createReviewRouter(repository, review))
-  records.use(createOcrRouter(ocr, review))
+  records.use(createOcrRouter(ocr, review, documents, createVisionReader()))
   records.use(createVerificationRouter(repository, verification, review, ai))
   records.use(createDocumentsRouter(repository, documents, categories, review))
   records.use(createRegistrationWorkspaceRouter(new RegistrationWorkspaceRepository(database)))

@@ -5,7 +5,7 @@ const backend = createRequire(join(__dirname, '../backend/package.json'))
 const registration = {
   studentFullName: 'Synthetic Mira Sample',
   schoolName: 'Synthetic Example Academy',
-  grade: '11',
+  grade: '12',
   academicYear: '2026',
 }
 
@@ -151,4 +151,34 @@ function tablePdf() {
   ])
 }
 
-module.exports = { backend, registrationFor, scenarios, documentsFor, scannedPdf, tablePdf }
+function visionFixture() {
+  const { createCanvas } = backend('@napi-rs/canvas')
+  const canvas = createCanvas(1250, 690)
+  const ctx = canvas.getContext('2d')
+  ctx.fillStyle = '#f8f6ee'
+  ctx.fillRect(0, 0, 1250, 690)
+  ctx.fillStyle = '#182b3e'
+  ctx.font = 'bold 40px Arial'
+  ctx.fillText('SYNTHETIC DEMO / GRADE 12', 64, 92)
+  ctx.font = '26px Arial'
+  ctx.fillText('Student name', 64, 225)
+  ctx.fillText('Date of birth (AD)', 730, 225)
+  ctx.fillText('School name', 64, 485)
+  ctx.fillText('Document reference number', 730, 485)
+  ctx.font = 'bold 36px Arial'
+  ctx.fillText('Synthetic Anika Sample', 64, 285)
+  ctx.fillText('2010-04-14', 730, 285)
+  ctx.fillText('Synthetic Example Academy', 64, 545)
+  ctx.fillText('VISION-DEMO-001', 730, 545)
+  ctx.strokeStyle = '#818988'
+  ctx.strokeRect(45, 165, 1160, 445)
+  ctx.beginPath()
+  ctx.moveTo(695, 165)
+  ctx.lineTo(695, 610)
+  ctx.moveTo(45, 382)
+  ctx.lineTo(1205, 382)
+  ctx.stroke()
+  return canvas.toBuffer('image/png')
+}
+
+module.exports = { backend, registrationFor, scenarios, documentsFor, scannedPdf, tablePdf, visionFixture, pdf }

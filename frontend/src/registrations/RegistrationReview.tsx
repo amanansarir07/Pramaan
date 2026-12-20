@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { useAuth } from '../auth/session'
+import { canWorkAs, useAuth } from '../auth/session'
 import { Button } from '../components/Button'
 import Dialog from '../components/Dialog'
 import { Field } from '../components/Field'
@@ -8,10 +8,10 @@ import { api } from '../lib/api'
 import { useApiQuery } from '../lib/useApiQuery'
 import RegistrationDocuments from './RegistrationDocuments'
 import { ExtractionProgress, VerificationFinding, type Finding, type Source } from './RegistrationVerification'
-import { calendarLabels, fieldLabels } from './verificationLabels'
+import { calendarLabels, extractionLabel, fieldLabels } from './verificationLabels'
 import { documentError } from './documentUploads'
 import { registrationStatuses, type RegistrationStatus } from './registrations'
-import { useExtractionProgress, verificationSubmitted, type EvidenceProgress } from './verificationReadiness'
+import { evidenceReady as isEvidenceReady, hasEvidence, useExtractionProgress, verificationSubmitted, type EvidenceProgress } from './verificationReadiness'
 import './review.css'
 
 interface ReviewFinding extends Finding {
@@ -25,6 +25,8 @@ interface FieldDecision {
   value?: string
   calendar?: keyof typeof calendarLabels
   source?: string
+  engine?: string
+  confidence?: number
 }
 
 interface AuditEntry {
@@ -52,7 +54,7 @@ interface Workspace {
   summary: { checked: number; resolved: number; unresolved: number; insufficient: number }
   history: AuditEntry[]
   verificationHistory: { version: string; checkedAt: string }[]
-  approval: { fields: FieldDecision[] } | null
+  approval: { fields: FieldDecision[]; automatic?: true } | null
 }
 
 const actions = {
@@ -111,7 +113,7 @@ function DecisionForm({ decision, finding, reusableValue, busy, failure, onSave,
     }
     finding.sources.forEach((source, sourceIndex) => source.values.forEach((value, valueIndex) => {
       options.push({
-        label: `${value.value}${value.calendar ? ` · ${calendarLabels[value.calendar]}` : ''} · ${source.name}`,
+        label: `${value.value}${value.calendar ? ` · ${calendarLabels[value.calendar]}` : ''} / ${source.name}${extractionLabel(value) ? ' / ' + extractionLabel(value) : ''}`,
         choice: { kind: 'evidence', sourceIndex, valueIndex },
       })
     }))
@@ -217,7 +219,7 @@ export default function RegistrationReview({ registrationId, onStatusChange, foc
   const [historyVersion, setHistoryVersion] = useState<string>()
   const workspace = updated ?? (query.status === 'ready' ? query.data : undefined)
   const currentStatus = workspace?.status
-  const evidenceReady = Boolean(workspace?.documents.total && workspace.documents.total === workspace.documents.completed)
+  const evidenceReady = Boolean(workspace && isEvidenceReady(workspace.documents))
   const submitted = Boolean(currentStatus && verificationSubmitted(currentStatus))
   const awaitingComparison = currentStatus === 'Verification pending' || workspace?.report?.stale
   useExtractionProgress(`${path}/review`, submitted && Boolean(!evidenceReady || awaitingComparison) && !decision && !busy && !running, setUpdated)
@@ -288,7 +290,8 @@ export default function RegistrationReview({ registrationId, onStatusChange, foc
   const { status, report, summary } = workspace
   const current = Boolean(report && !report.stale)
   const approved = status === 'Approved'
-  const reviewer = user.role === 'Reviewer'
+  const reviewer = canWorkAs(user, 'Reviewer')
+  const officer = canWorkAs(user, 'Registration Officer')
   const canDecide = reviewer && status === 'Under review' && current
   const canRun = reviewer && submitted
   const locked = busy || running
@@ -323,16 +326,17 @@ export default function RegistrationReview({ registrationId, onStatusChange, foc
         </dl>
         <ExtractionProgress documents={workspace.documents} registrationId={registrationId} />
         <p className="muted">
-          {status === 'Draft' && 'Upload supporting documents to begin.'}
+          {status === 'Draft' && (workspace.documents.class10 === 'matched' ? 'Submit to compare the Grade 12 registration with its Class 10 record.' : 'Upload supporting documents to begin.')}
           {status === 'Documents uploaded' && 'Submit the registration for verification.'}
-          {status === 'Verification pending' && 'Pramaan compares the documents after extraction completes.'}
+          {status === 'Verification pending' && 'Pramaan compares the available evidence once it’s ready.'}
           {status === 'Corrections required' && 'Update the documents or extracted fields, then resubmit for verification.'}
           {status === 'Under review' && (summary.unresolved > 0
             ? 'Resolve discrepancies and acknowledge evidence gaps before approving.' : 'Record your approval decision when the review is complete.')}
-          {approved && 'A human reviewer approved this registration in the local demonstration workflow.'}
+          {approved && (workspace.approval?.automatic ? 'Pramaan approved this registration because all checked Class 10 fields matched.'
+            : 'An authorized reviewer approved this registration.')}
         </p>
         {workspace.studentReviewPending && <Alert tone="warning">Review the student correction or receive a new response before approving.</Alert>}
-        {report?.stale && <Alert tone="warning">Evidence changed. Run verification again before resolving findings.</Alert>}
+        {report?.stale && <Alert tone="warning">Evidence changed. Run verification again before approving or resolving findings.</Alert>}
         {notice && <Alert tone="success">{notice}</Alert>}
         {failure && !decision && <Alert>{failure}</Alert>}
         <div className="review-actions">
@@ -341,8 +345,8 @@ export default function RegistrationReview({ registrationId, onStatusChange, foc
           {canRun && <Button variant={status === 'Verification pending' ? 'primary' : 'secondary'} disabled={busy || !evidenceReady} busy={running} onClick={() => void runVerification()}>
             {running ? 'Comparing…' : 'Run verification'}
           </Button>}
-          {!reviewer && (status === 'Documents uploaded' || status === 'Corrections required') && (
-            <Button variant="primary" aria-haspopup="dialog" disabled={locked || !workspace.documents.total}
+          {officer && (status === 'Documents uploaded' || status === 'Corrections required' || (status === 'Draft' && workspace.documents.class10 === 'matched')) && (
+            <Button variant="primary" aria-haspopup="dialog" disabled={locked || !hasEvidence(workspace.documents)}
               onClick={() => select({ action: 'submit' })}>
               {status === 'Corrections required' ? 'Resubmit for verification' : 'Submit for verification'}
             </Button>
@@ -360,16 +364,17 @@ export default function RegistrationReview({ registrationId, onStatusChange, foc
         <section className="panel review-panel" aria-labelledby="approved-values">
           <h2 id="approved-values">Approved values</h2>
           <dl className="review-summary-values">
-            {workspace.approval.fields.map(({ field, value, calendar, source }) => (
+            {workspace.approval.fields.map(({ field, value, calendar, source, engine, confidence }) => (
               <div key={field}><dt>{fieldLabels[field]}</dt><dd>{value}
                 {calendar && <small> · {calendarLabels[calendar]}</small>}
-                {source && <small> · {source}</small>}</dd></div>
+                {source && <small> / {source}</small>}
+                {engine && <small> / {extractionLabel({ source: engine, confidence })}</small>}</dd></div>
             ))}
           </dl>
         </section>
       )}
 
-      <RegistrationDocuments registrationId={registrationId} readOnly={approved || reviewer} onDocumentsChanged={() => void refresh()} />
+      <RegistrationDocuments registrationId={registrationId} readOnly={approved || !officer} onDocumentsChanged={() => void refresh()} />
 
       <section className="panel review-panel review-extractions" aria-labelledby="review-extracted">
         <h2 id="review-extracted" tabIndex={-1}>Extracted fields</h2>
@@ -383,7 +388,8 @@ export default function RegistrationReview({ registrationId, onStatusChange, foc
                   <dt>{fieldLabels[field]}</dt>
                   <dd>{values.length ? values.map((value, index) => (
                     <span key={index}>
-                      {value.value}{value.calendar && <small> · {calendarLabels[value.calendar]}</small>}
+                      {value.value}{value.calendar && <small> / {calendarLabels[value.calendar]}</small>}
+                      {extractionLabel(value) && <small> / {extractionLabel(value)}</small>}
                     </span>
                   )) : 'No value recorded'}</dd>
                 </div>

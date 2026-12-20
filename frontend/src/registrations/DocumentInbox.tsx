@@ -1,8 +1,9 @@
-﻿import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Button, ButtonLink } from '../components/Button'
 import Dialog from '../components/Dialog'
 import { Alert } from '../components/Feedback'
 import { api, requestMessage } from '../lib/api'
+import { extractionLabel, fieldLabels } from './verificationLabels'
 import { uploadDocument } from './documentUploads'
 
 const inbox = '/registrations/document-inbox'
@@ -17,6 +18,9 @@ type Matches = {
   dates: { value: string; calendar?: string; page: number }[]
   count: number
   recommendation: string | null
+  vision?: { state: string; note: string } | null
+  evidence: { field: keyof typeof fieldLabels; value: string; page: number; source?: string; confidence?: number }[]
+  extractionConcerns: { field: keyof typeof fieldLabels; reason: string }[]
 }
 
 export default function DocumentInbox() {
@@ -204,6 +208,15 @@ function ReviewDocument({ item, close, updated }: {
           <dt>Student name</dt><dd>{matches.names.map(value => value.value + ' (p. ' + value.page + ')').join(', ') || 'Unavailable'}</dd>
           <dt>Birth date</dt><dd>{matches.dates.map(value => [value.value, value.calendar].filter(Boolean).join(' ')).join(', ') || 'Unavailable'}</dd>
         </dl>
+        {matches.vision && matches.vision.state !== 'Unavailable' && <p>{matches.vision.note}</p>}
+        {!!matches.evidence.length && <ul className="inbox-list">
+          {matches.evidence.map((value, index) => <li key={index}>
+            <div><strong>{fieldLabels[value.field]} / {value.value}</strong>
+              <p>Page {value.page} / {extractionLabel(value)}</p></div>
+          </li>)}
+        </ul>}
+        {matches.extractionConcerns.map(({ field, reason }, index) =>
+          <Alert key={index} tone="warning">{fieldLabels[field]} / {reason}</Alert>)}
         <h3>Match suggestions</h3>
         <p>{matches.recommendation ? 'Check the recommended registration against the original file.' :
           matches.count ? 'No single match has enough evidence. Compare the original file before assigning.' :

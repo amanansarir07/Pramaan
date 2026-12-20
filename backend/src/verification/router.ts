@@ -3,7 +3,7 @@ import { permit } from '../auth/access.js'
 import type { RegistrationRepository } from '../registrations/repository.js'
 import type { ReviewService } from '../review/service.js'
 import { addAdvisoryFindings, type VerificationAiProvider } from './ai.js'
-import { verify } from './compare.js'
+import { verifyEvidence } from './compare.js'
 import type { VerificationRepository } from './repository.js'
 
 export function createVerificationRouter(
@@ -61,7 +61,7 @@ export function createVerificationRouter(
       }
       const snapshot = repository.snapshot(registration)
       review.assertReadyToVerify(registrationId, snapshot.documents)
-      const findings = verify(snapshot.input)
+      const findings = verifyEvidence(snapshot)
       const ai = await addAdvisoryFindings(findings, provider)
       const report = {
         findings: findings.map(({ aiEligible: _eligible, ...finding }) => finding),

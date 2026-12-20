@@ -1,7 +1,9 @@
 import { Router } from 'express'
-import { permit } from '../auth/access.js'
+import { hasRole, permit } from '../auth/access.js'
+import type { SqliteDocumentRepository } from '../documents/repository.js'
+import type { VisionReader } from './vision.js'
 import type { ReviewService } from '../review/service.js'
-import { fieldNames, type Calendar, type ReviewFields } from './candidates.js'
+import { additionalFields, fieldNames, type Calendar, type ReviewFields } from './candidates.js'
 import type { OcrRepository } from './repository.js'
 
 function readReview(body: unknown) {
@@ -17,6 +19,7 @@ function readReview(body: unknown) {
   const values = {} as Record<(typeof fieldNames)[number], string>
   for (const field of fieldNames) {
     const value = data[field]
+    if (value === undefined && (additionalFields as readonly string[]).includes(field)) continue
     if (typeof value !== 'string' || value.length > 500) return
     values[field] = value.trim()
   }
@@ -24,8 +27,9 @@ function readReview(body: unknown) {
   return { baseRevision, fields: { ...values, dateCalendar } satisfies ReviewFields }
 }
 
-export function createOcrRouter(repository: OcrRepository, review: ReviewService) {
+export function createOcrRouter(repository: OcrRepository, review: ReviewService, documents: SqliteDocumentRepository, vision?: VisionReader) {
   const router = Router()
+  let visionBusy = false
   const path = '/:registrationId/documents/:documentId/ocr'
 
   router.use(path, (_request, response, next) => {
@@ -41,7 +45,38 @@ export function createOcrRouter(repository: OcrRepository, review: ReviewService
       return
     }
     const readOnly = review.status(registrationId) === 'Approved'
-    response.json({ ...extraction, reviewEnabled: request.authUser?.role === 'Reviewer' && !readOnly, readOnly })
+    response.json({ ...extraction, visionAvailable: Boolean(vision) && ['image/png', 'image/jpeg'].includes(extraction.mediaType), reviewEnabled: hasRole(request.authUser, 'Reviewer') && !readOnly, readOnly })
+  })
+
+  router.post(`${path}/vision`, permit('Reviewer'), async (request, response) => {
+    const { registrationId, documentId } = request.params
+    if (!vision || request.body?.synthetic !== true) {
+      response.status(403).json({ error: 'The synthetic image trial is unavailable or requires confirmation.' })
+      return
+    }
+    if (visionBusy) {
+      response.status(503).json({ error: 'An image trial is already running. Try again in a moment.' })
+      return
+    }
+    review.assertMutable(registrationId)
+    const document = documents.preview(registrationId, documentId)
+    if (!document) {
+      response.status(404).json({ error: 'Document not found.' })
+      return
+    }
+    const { mediaType, content } = document
+    if ((mediaType !== 'image/png' && mediaType !== 'image/jpeg') || content.byteLength > 3 * 1024 * 1024) {
+      response.status(400).json({ error: 'Choose a synthetic JPG or PNG image up to 3 MB.' })
+      return
+    }
+    visionBusy = true
+    try {
+      response.json({ candidates: await vision({ mediaType, content }) })
+    } catch {
+      response.status(502).json({ error: 'The image provider did not return usable evidence. Review the original and local OCR results.' })
+    } finally {
+      visionBusy = false
+    }
   })
 
   router.post(`${path}/retry`, (request, response) => {

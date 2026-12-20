@@ -1,5 +1,8 @@
 /.demo/
 /node_modules/
+/outputs/pramaan-grade12-cohort/
+/outputs/pramaan-grade12-registrations/Evidence/
+/outputs/**/*.inspect.ndjson
 .env
 .env.*
 !.env.example

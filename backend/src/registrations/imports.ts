@@ -6,6 +6,8 @@ import multer from 'multer'
 import { InvalidWorkbook, readWorkbook } from './workbooks.js'
 import { fields, validateRegistration } from './router.js'
 import { SqliteRegistrationRepository, studentKey } from './sqlite-repository.js'
+import { VerificationRepository } from '../verification/repository.js'
+import { verifyEvidence } from '../verification/compare.js'
 
 const keys = Object.keys(fields) as (keyof typeof fields)[]
 const required = ['studentId', 'studentFullName', 'schoolName', 'grade', 'academicYear']
@@ -59,17 +61,75 @@ function readRows(sheet: Excel.Worksheet, header: number, mapping: ReturnType<ty
   return rows
 }
 
-export function importRouter(database: DatabaseSync) {
+export function importRouter(database: DatabaseSync, smsAvailable = false) {
   const router = Router()
   const repository = new SqliteRegistrationRepository(database)
+  const verification = new VerificationRepository(database)
+  const transition = database.prepare('UPDATE registration_workflow SET status = ?, actor = audit_user_name(), note = NULL WHERE registration_id = ?')
+  const clearJob = database.prepare('DELETE FROM verification_jobs WHERE registration_id = ?')
+  const audit = database.prepare(`INSERT INTO registration_audit(registration_id, kind, actor, user_id)
+    VALUES (?, 'verification_run', audit_user_name(), audit_user_id())`)
+  const autoApprove = database.prepare(`UPDATE registration_workflow SET status = 'Approved', actor = 'Pramaan',
+    note = 'All Class 10 fields match.' WHERE registration_id = ?`)
+  const saveApproval = database.prepare('INSERT INTO registration_approvals VALUES (?, ?, ?)')
+  const queueSms = database.prepare(`INSERT INTO initial_student_sms(registration_id, created_by, queued_at)
+    VALUES (?, audit_user_id(), ?) ON CONFLICT(registration_id) DO NOTHING`)
   const provenance = database.prepare(`INSERT INTO registration_imports
     (registration_id, batch_id, sheet, row_number, original_json, student_key, imported_by) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+  function checkClass10(id: string) {
+    const record = repository.findRecord(id)
+    if (!record) return 'unavailable'
+    const snapshot = verification.snapshot(record)
+    if (snapshot.documents.class10 !== 'matched' || snapshot.documents.total) return 'unavailable'
+    const findings = verifyEvidence(snapshot)
+    const allMatch = findings.length > 0 && findings.every(finding => finding.status === 'Match')
+    let version: string
+    if (record.status === 'Draft') {
+      transition.run('Verification pending', id)
+      version = verification.save(id, snapshot.fingerprint, { checkedAt: new Date().toISOString(), ai: 'Not needed', documents: snapshot.documents, findings })
+      audit.run(id)
+      transition.run('Under review', id)
+      clearJob.run(id)
+    } else {
+      const previous = verification.load(id)
+      if (!allMatch || !previous || previous.fingerprint !== snapshot.fingerprint) return 'unavailable'
+      version = previous.version
+    }
+    if (!allMatch) {
+      if (smsAvailable && record.phone) queueSms.run(id, Date.now())
+      return 'flagged'
+    }
+    const approvedFields = findings.map(({ field, sources }) => ({
+      field, kind: 'keep', value: sources[0].values[0].value, calendar: sources[0].values[0].calendar, source: sources[0].name,
+    }))
+    autoApprove.run(id)
+    saveApproval.run(id, version, JSON.stringify({ registration: { ...record, status: 'Approved' }, fields: approvedFields, automatic: true }))
+    return 'matched'
+  }
+  router.post('/class10-check', (_request, response) => {
+    const counts = { matched: 0, flagged: 0, unavailable: 0 }
+    database.exec('BEGIN IMMEDIATE')
+    try {
+      const drafts = database.prepare(`SELECT w.registration_id AS id FROM registration_workflow w
+        JOIN registration_imports i ON i.registration_id = w.registration_id
+        LEFT JOIN registration_verifications v ON v.registration_id = w.registration_id
+        WHERE w.status = 'Draft' OR (w.status = 'Under review' AND v.report_json ->> '$.documents.class10' = 'matched'
+          AND NOT EXISTS (SELECT 1 FROM json_each(v.report_json, '$.findings') f WHERE f.value ->> 'status' <> 'Match')
+          AND NOT EXISTS (SELECT 1 FROM student_invitations s WHERE s.registration_id = w.registration_id))`).all()
+      for (const row of drafts) counts[checkClass10(String(row.id))]++
+      database.exec('COMMIT')
+    } catch (error) {
+      database.exec('ROLLBACK')
+      throw error
+    }
+    response.json(counts)
+  })
   router.get('/template', async (_request, response) => {
     const book = new Excel.Workbook()
-    const sheet = book.addWorksheet('Grade 11', { views: [{ state: 'frozen', ySplit: 1 }] })
+    const sheet = book.addWorksheet('Grade 12', { views: [{ state: 'frozen', ySplit: 1 }] })
     sheet.columns = columns.map(key => ({ header: fields[key].label, width: 26, style: { numFmt: '@' } }))
     sheet.getRow(1).font = { bold: true }
-    response.attachment('Pramaan-Grade-11.xlsx').send(Buffer.from(await book.xlsx.writeBuffer()))
+    response.attachment('Pramaan-Grade-12.xlsx').send(Buffer.from(await book.xlsx.writeBuffer()))
   })
   router.post('/:action', (request, response, next) => {
     upload(request, response, error => {
@@ -105,19 +165,21 @@ export function importRouter(database: DatabaseSync) {
         return
       }
       const batchId = randomUUID()
+      const class10 = { matched: 0, flagged: 0, unavailable: 0 }
       database.exec('BEGIN IMMEDIATE')
       try {
         for (const { row, input, original } of rows) {
           const id = randomUUID()
           repository.insert({ ...input, id, status: 'Draft' })
           provenance.run(id, batchId, sheet.name, row, JSON.stringify(original), studentKey(input), request.authUser!.id)
+          class10[checkClass10(id)]++
         }
         database.exec('COMMIT')
       } catch (error) {
         database.exec('ROLLBACK')
         throw error
       }
-      response.status(201).json({ batchId, count: rows.length })
+      response.status(201).json({ batchId, count: rows.length, class10 })
     } catch (error) {
       if (!(error instanceof InvalidWorkbook)) throw error
       response.status(400).json({ error: error.message })

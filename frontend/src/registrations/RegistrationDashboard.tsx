@@ -1,5 +1,5 @@
+import { ArrowClockwiseIcon } from '@phosphor-icons/react'
 import { useEffect, useRef } from 'react'
-import { useAuth } from '../auth/session'
 import { Button } from '../components/Button'
 import { EmptyState, LoadError, LoadingState } from '../components/Feedback'
 import { useApiQuery } from '../lib/useApiQuery'
@@ -12,8 +12,8 @@ const metrics = [
   { key: 'total', label: 'Total registrations', status: undefined },
   { key: 'awaitingVerification', label: 'Awaiting verification', status: 'Verification pending' },
   { key: 'correctionsRequired', label: 'Corrections required', status: 'Corrections required' },
-  { key: 'awaitingReview', label: 'Awaiting human review', status: 'Under review' },
-  { key: 'approved', label: 'Approved registrations', status: 'Approved' },
+  { key: 'awaitingReview', label: 'Awaiting review', status: 'Under review' },
+  { key: 'approved', label: 'Approved', status: 'Approved' },
 ] as const satisfies readonly { key: string; label: string; status?: RegistrationStatus }[]
 
 const tasks = {
@@ -83,7 +83,6 @@ function taskHref(item: AttentionItem) {
 }
 
 export default function RegistrationDashboard() {
-  const { user } = useAuth()
   const { query, reload } = useApiQuery<DashboardData>('/registrations/dashboard')
   const heading = useRef<HTMLHeadingElement>(null)
 
@@ -92,26 +91,24 @@ export default function RegistrationDashboard() {
   return (
     <>
       <div className="page-heading dashboard-heading">
-        <div>
-          <h1 ref={heading} tabIndex={-1}>Registration dashboard</h1>
-        </div>
+        <h1 ref={heading} tabIndex={-1}>Registration dashboard</h1>
         <Button onClick={reload} busy={query.status === 'loading'}>
-          Refresh dashboard
+          <ArrowClockwiseIcon size={16} aria-hidden="true" /> Refresh dashboard
         </Button>
       </div>
 
-      <FollowUp dashboard />
       {query.status === 'loading' && <div className="panel"><LoadingState>Loading registration dashboard…</LoadingState></div>}
       {query.status === 'error' && (
-        <div className="panel"><LoadError message="Could not load the registration dashboard." onRetry={reload} /></div>
+        <><FollowUp dashboard />
+        <div className="panel"><LoadError message="Could not load the registration dashboard." onRetry={reload} /></div></>
       )}
 
       {query.status === 'ready' && (
         <>
           <nav className="dashboard-metrics" aria-label="Registration totals">
             {metrics.map(({ key, label, status }) => (
-              <a key={key} href={registrationsHref({ status })}>
-                <span>{label}</span>
+              <a key={key} href={registrationsHref({ status })} data-empty={query.data.counts[key] === 0}>
+                <span className="dashboard-metric-label">{label}</span>
                 <strong>{numbers.format(query.data.counts[key])}</strong>
               </a>
             ))}
@@ -119,17 +116,11 @@ export default function RegistrationDashboard() {
           <div className="dashboard-columns">
             <section className="panel dashboard-panel" aria-labelledby="attention-heading">
               <div className="dashboard-panel-heading">
-                <div>
-                  <h2 id="attention-heading">Needs your attention</h2>
-                  <p className="muted">{user.role === 'Reviewer'
-                    ? 'Review decisions and cases ready for verification.'
-                    : 'Corrections, extraction failures, and cases ready to submit.'}
-                  </p>
-                </div>
+                <h2 id="attention-heading">Needs attention</h2>
                 <a className="dashboard-link" href="#registrations">View registrations</a>
               </div>
               {query.data.attention.length === 0 ? (
-                <EmptyState title="No registrations need your attention" />
+                <EmptyState title="No open tasks" />
               ) : (
                 <ul className="dashboard-attention">
                   {query.data.attention.map((item) => (
@@ -149,7 +140,8 @@ export default function RegistrationDashboard() {
                 </ul>
               )}
             </section>
-            <section className="panel dashboard-panel" aria-labelledby="activity-heading">
+            <FollowUp dashboard />
+            <section className="panel dashboard-panel dashboard-activity-panel" aria-labelledby="activity-heading">
               <div className="dashboard-panel-heading"><h2 id="activity-heading">Recent activity</h2></div>
               {query.data.activity.length === 0 ? (
                 <EmptyState title="No registration activity yet" />

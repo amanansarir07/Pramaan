@@ -1,14 +1,16 @@
+import { PlusIcon, UploadSimpleIcon } from '@phosphor-icons/react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { useAuth } from '../auth/session'
+import { canWorkAs, useAuth } from '../auth/session'
 import { Button, ButtonLink } from '../components/Button'
 import { Alert, LoadingState, LoadError } from '../components/Feedback'
-import { ApiError } from '../lib/api'
+import { api, ApiError, requestMessage } from '../lib/api'
 import { useApiQuery } from '../lib/useApiQuery'
-import ImportStudents from './ImportStudents'
+import ImportStudents, { type Class10Counts } from './ImportStudents'
 import StudentInvitations from './StudentInvitations'
 import RegistrationReview from './RegistrationReview'
 import RegistrationResults from './RegistrationResults'
 import RegistrationForm from './RegistrationForm'
+import ResetDemoRegistrations from './ResetDemoRegistrations'
 import { registrationFields, registrationStatuses, type Registration, type RegistrationStatus } from './registrations'
 import { readRegistrationFilters, registrationParams, registrationSorts, registrationsHref } from './workspaceRoutes'
 import './registrations.css'
@@ -17,11 +19,15 @@ import './dashboard.css'
 export function StudentRegistrations({ search }: { search: string }) {
   const { user } = useAuth()
   const filters = readRegistrationFilters(search)
+  const pageTitle = filters.class10 === 'flagged' ? 'Flagged students' : filters.status === 'Approved' ? 'Approved registrations' : 'Student registrations'
   const [importOpen, setImportOpen] = useState(false)
-  const [imported, setImported] = useState(0)
+  const [imported, setImported] = useState<{ count: number; class10?: Class10Counts }>()
+  const [checking, setChecking] = useState(false)
+  const [checkError, setCheckError] = useState('')
   const [formOpen, setFormOpen] = useState(false)
   const [created, setCreated] = useState<Registration>()
   const [refresh, setRefresh] = useState(0)
+  const [resetNotice, setResetNotice] = useState('')
   const heading = useRef<HTMLHeadingElement>(null)
   const newButton = useRef<HTMLButtonElement>(null)
 
@@ -40,15 +46,36 @@ export function StudentRegistrations({ search }: { search: string }) {
     window.location.hash = registrationsHref({ ...filters, q: String(input.get('q') ?? '').trim(), page: 1 })
   }
 
+  async function checkDrafts() {
+    setChecking(true)
+    setCheckError('')
+    try {
+      const class10 = await api.post<Class10Counts>('/registrations/imports/class10-check', {})
+      setImported({ count: 0, class10 })
+      setRefresh(value => value + 1)
+    } catch (failure) {
+      setCheckError(requestMessage(failure, 'Could not check the imported drafts. Try again.'))
+    } finally {
+      setChecking(false)
+    }
+  }
+
   return (
     <>
       <div className="page-heading registration-page-heading">
-        <div><h1 ref={heading} tabIndex={-1} id="registration-list-title">Student registrations</h1>
+        <div><h1 ref={heading} tabIndex={-1} id="registration-list-title">{pageTitle}</h1>
           <a href="#submission">Final submission check</a>
         </div>
-        {user.role === 'Registration Officer' && <div className="registration-actions">
-          <ButtonLink href="#document-inbox">Document queue</ButtonLink>
-          <Button aria-haspopup="dialog" onClick={() => { setImported(0); setCreated(undefined); setImportOpen(true) }}>Import Excel</Button>
+        {canWorkAs(user, 'Registration Officer') && <div className="registration-actions">
+          {user.role === 'Administrator' && <ResetDemoRegistrations onReset={removed => {
+            setCreated(undefined)
+            setImported(undefined)
+            setCheckError('')
+            setResetNotice(removed ? `Cleared ${removed} registrations. You can import the workbook again.` : 'The demo is ready for a new import.')
+            setRefresh(value => value + 1)
+            window.location.hash = registrationsHref()
+          }} />}
+          <Button aria-haspopup="dialog" onClick={() => { setImported(undefined); setCreated(undefined); setResetNotice(''); setImportOpen(true) }}><UploadSimpleIcon aria-hidden="true" size={17} /> Import Excel</Button>
           <Button
           ref={newButton}
           variant="primary"
@@ -59,11 +86,11 @@ export function StudentRegistrations({ search }: { search: string }) {
               return
             }
             setCreated(undefined)
-            setImported(0)
+            setImported(undefined)
             setFormOpen(true)
           }}
         >
-          New Registration
+          <PlusIcon aria-hidden="true" size={17} /> New Registration
         </Button></div>}
       </div>
       {importOpen && <ImportStudents close={() => setImportOpen(false)} saved={count => {
@@ -71,7 +98,15 @@ export function StudentRegistrations({ search }: { search: string }) {
         setImportOpen(false)
         setRefresh(value => value + 1)
       }} />}
-      {imported > 0 && <Alert tone="success">Imported {imported} draft {imported === 1 ? 'registration' : 'registrations'}. <a href="#registrations">View all registrations</a></Alert>}
+      {checkError && <Alert>{checkError}</Alert>}
+      {resetNotice && <Alert tone="success">{resetNotice}</Alert>}
+      {imported && <Alert tone="success">
+        {imported.count > 0 ? `Imported ${imported.count} registrations. ` : 'Draft check complete. '}
+        {imported.class10 && <>
+          {imported.class10.matched} approved automatically, {imported.class10.flagged} flagged, {imported.class10.unavailable} awaiting evidence.{' '}
+          {imported.class10.flagged > 0 && <a href={registrationsHref({ class10: 'flagged' })}>View flagged registrations</a>}
+        </>}
+      </Alert>}
 
       {formOpen && (
         <RegistrationForm
@@ -125,7 +160,8 @@ export function StudentRegistrations({ search }: { search: string }) {
             <a className="dashboard-link workspace-clear" href="#registrations">Reset</a>
           )}
         </div>
-        <RegistrationResults key={`${registrationParams(filters)}-${refresh}`} filters={filters} />
+        <RegistrationResults key={`${registrationParams(filters)}-${refresh}`} filters={filters} checking={checking}
+          checkDrafts={canWorkAs(user, 'Registration Officer') ? () => void checkDrafts() : undefined} />
       </section>
     </>
   )
@@ -143,7 +179,7 @@ export function RegistrationDetails({ id, search }: { id: string; search?: strin
   const directlyOpenStudent = params.get('section') === 'student'
   const directlyOpenReview = params.get('section') === 'review'
   const back = readRegistrationFilters(params.get('from') ?? '')
-  const canEdit = user.role === 'Registration Officer'
+  const canEdit = canWorkAs(user, 'Registration Officer')
     && (status === 'Draft' || status === 'Documents uploaded' || status === 'Corrections required')
 
   useEffect(() => {
@@ -166,7 +202,7 @@ export function RegistrationDetails({ id, search }: { id: string; search?: strin
       </div>
       {workflowStatus && <nav className="record-sections" aria-label="Student record sections">
         {[
-          ['student-information', 'Student information'], ['student-invitations', 'Student confirmation'], ['review-summary', 'Summary'], ['supporting-documents', 'Documents'],
+          ['student-information', 'Student information'], ['student-invitations', 'Student response'], ['review-summary', 'Summary'], ['supporting-documents', 'Documents'],
           ['review-extracted', 'Extracted fields'], ['review-findings', 'Findings'], ['review-history', 'History'],
         ].map(([target, label]) => (
           <a key={target} href={`#${target}`} onClick={(event) => {
@@ -215,7 +251,7 @@ export function RegistrationDetails({ id, search }: { id: string; search?: strin
       </section>
       {query.status === 'ready' && (
         <>
-          <StudentInvitations key={query.data.id} id={query.data.id} canInvite={user.role === 'Registration Officer' && (workflowStatus ?? query.data.status) !== 'Approved'} phoneAvailable={!!query.data.phone} reviewed={() => { reload(); setReviewRevision(value => value + 1) }} />
+          <StudentInvitations key={query.data.id} id={query.data.id} canInvite={canWorkAs(user, 'Registration Officer') && (workflowStatus ?? query.data.status) !== 'Approved'} phoneAvailable={!!query.data.phone} reviewed={() => { reload(); setReviewRevision(value => value + 1) }} />
           <RegistrationReview key={reviewRevision} registrationId={query.data.id} onStatusChange={setWorkflowStatus} focusSummary={directlyOpenReview} />
         </>
       )}

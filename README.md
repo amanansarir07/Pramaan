@@ -65,7 +65,7 @@ Open [the demo](http://127.0.0.1:5180/) in a browser. The launcher serves the co
 
 Use one Vite preview per checkout. Different port settings do not remove Vite's per-project preview lock.
 
-Initialization creates a separate SQLite database, three staff accounts with random passwords, and synthetic files under the ignored `.demo/<run>/` directory. It uploads each file and polls the actual extraction worker before verifying. Existing runs are preserved. Start the same run to keep its state, or initialize a new name for a clean copy. A run that failed initialization cannot be started. Use a different name after fixing the reported problem.
+Initialization creates a separate SQLite database, three staff accounts, and synthetic files under the ignored `.demo/<run>/` directory. It uploads each file and polls the actual extraction worker before verifying. Start the same run to keep its state, or initialize a new name for a clean copy. A run that failed initialization cannot be started. Use a different name after fixing the reported problem.
 
 For ordinary development, copy [backend/.env.example](backend/.env.example) to `backend/.env`, supply a random session secret, and use two terminals:
 
@@ -75,6 +75,20 @@ npm --prefix frontend run dev
 ```
 
 Open [the development frontend](http://localhost:5173/). The backend defaults to port 4000. For demo accounts in the ordinary development database, follow the [backend account seeding instructions](backend/README.md#development-demo-accounts).
+
+### Class 10 to Grade 12 demo
+
+Run `npm run build`, `npm run demo -- init-class10 grade12-baseline`, then `npm run demo -- start grade12-baseline`. The launcher creates a separate SQLite database under `.demo/grade12-baseline` with 20 synthetic Class 10 records. Local staff credentials are in that run's `accounts.json`.
+
+Import the [Grade 12 workbook](outputs/pramaan-grade12-registrations/Grade-12-Registration.xlsx) using **Registrations → Import Excel → Import and verify**. The workbook uses realistic fictional names. Pramaan automatically approves complete Class 10 matches and queues discrepancies under **Flagged students**. For an existing import, select **Check imported records**. Student `012001` demonstrates a birth date mismatch across B.S. and A.D. Students `012006`, `012012` and `012018` demonstrate spelling, SEE symbol number and guardian name discrepancies. The [demo bundle](outputs/pramaan-grade12-registrations/Grade-12-Demo-Files.zip) includes the workbook and supporting PDFs.
+
+To repeat the import, sign in as the local demo admin and select **Registrations → Reset demo registrations → Clear all registrations**. The reset clears the working cohort, uploaded evidence, invitation responses and submission checks. It keeps the Class 10 reference records and staff sign-ins.
+
+In **Flagged students**, select **Student link → Preview student SMS → Open link as student**. The preview uses the same message as live SMS and opens a working private link. The student sees the flagged fields, proposes corrections and attaches proof. Use **Awaiting student** and **Corrections to review** to track responses. The admin can accept, reject or return a change after inspecting the attachment. Pramaan rechecks accepted changes before approval. Staff may also use **Review flag** to choose a source value directly. In a run with a configured gateway and public HTTPS origin, new flagged imports with phone numbers queue one automatic invitation.
+
+Open **Approved registrations → Download all approved Excel** for a workbook generated from the current approval snapshots. The download becomes available after the first approval and includes each later approval. Use **Final submission check** to validate a specific cohort spreadsheet before submitting it.
+
+The local lookup uses the exact normalized Student ID within the registration's school scope. It compares names, birth date, guardian names and the SEE symbol number. The Grade 12 school name is not compared against the Class 10 school. With no matching historical record, the workspace displays that state and retains the document workflow. The Class 10 comparison runs locally with deterministic rules. A future authorized API importer can populate the same repository after validating and mapping a stable school identifier and student ID. No external Class 10 API is connected today.
 
 ## Environment configuration
 
@@ -93,7 +107,7 @@ Open [the development frontend](http://localhost:5173/). The backend defaults to
 
 ## Demo walkthrough
 
-Open `.demo/<run>/accounts.json` privately for the passwords for `demo-officer`, `demo-reviewer`, and `demo-admin`. Use different browser profiles for the officer and reviewer, or sign out before switching roles. `scenarios.json` contains links to the prepared cases. The matching downloadable artifacts are in `documents/`.
+Sign in to the local synthetic demo with `admin` / `password`. The local launcher gives this account registration, review, final submission and staff management permissions. Use `npm run demo -- reset-admin <run-name>` to update the admin login on a named local demo that is already running. The generated officer and reviewer passwords are in `.demo/<run>/accounts.json`. For a public SMS trial, first set a strong admin password in User Management. `scenarios.json` contains links to the prepared cases, and `documents/` contains the downloadable artifacts.
 
 | Case | What to show |
 | --- | --- |
@@ -103,7 +117,7 @@ Open `.demo/<run>/accounts.json` privately for the passwords for `demo-officer`,
 | D · Missing information | Open the incomplete PNG scan and show the evidence gaps in the default verification view. |
 | E · Human resolution | Open the approved example and show source evidence, accepted values, resolution notes, and saved verification reports. |
 
-For a live workflow with fresh fixtures, sign in as the officer and create **Synthetic Kiran Sample** at **Synthetic Example Academy**, grade **11**, academic year **2026**. Upload the two `synthetic-e-*.pdf` files as **Previous academic record** and submit. Sign in as Reviewer, open the registration, and run verification once extraction is complete. Choose the accepted school value for both findings, add review notes, and confirm approval. Open **Approved values** to see the saved decision and **Saved verification reports** to inspect the underlying evidence. Older demo runs retain their original fixtures and legacy approvals.
+For a live workflow with fresh fixtures, sign in as the officer and create **Synthetic Kiran Sample** at **Synthetic Example Academy**, grade **12**, academic year **2026**. Upload the two `synthetic-e-*.pdf` files as **Previous academic record** and submit. Sign in as Reviewer, open the registration, and run verification once extraction is complete. Choose the accepted school value for both findings, add review notes, and confirm approval. Open **Approved values** to see the saved decision and **Saved verification reports** to inspect the underlying evidence. Older demo runs retain their original fixtures and legacy approvals.
 
 ## Known limitations and planned work
 
@@ -114,7 +128,7 @@ For a live workflow with fresh fixtures, sign in as the officer and create **Syn
 - The local demo uses a single SQLite database and a local extraction worker. There is no production deployment, formal audit, retention policy, or recovery plan in this repository. Production privacy and operational controls require separate work before using real student records.
 - The advisory adapter exists but was not exercised against a live provider for this demonstration. Document authenticity and fraud detection remain outside the implemented scope.
 
-## Import a synthetic Grade 11 cohort
+## Import a synthetic Grade 12 cohort
 
 Sign in as a Registration Officer. Open **Student registrations → Import Excel** and download the provisional template. Select a worksheet and header row, check the column mapping, then select **Preview rows**. Expand any row to inspect all mapped values. **Import drafts** saves the whole sheet in one transaction. Fix flagged rows in Excel and select the workbook again. A failed validation saves no students.
 
@@ -124,7 +138,7 @@ Sign in as a Registration Officer. Open **Student registrations → Import Excel
 - A normalized current school name, starting academic year and student ID identify a student within this demo. Reordering or re-uploading a cohort never overwrites existing records. Remove existing rows before adding new students. Imported identity fields are locked in the form. This is a duplicate check, not an institution access boundary.
 - SQLite retains the batch ID, importing officer, timestamp, sheet, row and original mapped values. The workbook itself is discarded. Verification uses current registration values and shows the source row. Birth date and guardian name join student and school names in comparisons when supplied. The SEE symbol number is not assumed to be a generic document reference. The previous school, alternate name, grade, year and contact are not independently verified.
 
-For a synthetic mismatch exercise with freshly generated scenario A documents, enter student ID **00017**, **Synthetic Anika Sample**, **Synthetic Example Academy**, grade **11**, year **2026**, birth date **2010-04-15**, calendar **AD**. Upload both scenario A documents manually to the imported draft. After submission and extraction, verify as Reviewer. The documents agree on 2010-04-14, one day earlier than the spreadsheet. Older demo directories can contain different fixtures.
+For a synthetic mismatch exercise with freshly generated scenario A documents, enter student ID **00017**, **Synthetic Anika Sample**, **Synthetic Example Academy**, grade **12**, year **2026**, birth date **2010-04-15**, calendar **AD**. Upload both scenario A documents manually to the imported draft. After submission and extraction, verify as Reviewer. The documents agree on 2010-04-14, one day earlier than the spreadsheet. Older demo directories can contain different fixtures.
 
 ## Assign documents from the queue
 
@@ -152,7 +166,7 @@ One reminder becomes due 24 hours after an invitation is issued. The demo record
 
 ## Final submission check
 
-Open **Student registrations → Final submission check** and choose an imported batch or a group of manual registrations from the same school and academic year. Download the approved workbook. Its rows come from saved approval snapshots, including reviewer decisions. It uses a provisional Grade 11 column layout, preserves text IDs and Nepali spelling, and excludes contact phone numbers. The export contains only students with approval snapshots. A cohort with any incomplete review or missing approved identity cannot be marked ready.
+Open **Student registrations → Final submission check** and choose an imported batch or a group of manual registrations from the same school and academic year. Download the approved workbook. Its rows come from saved approval snapshots, including reviewer decisions. It uses a provisional Grade 12 column layout, preserves text IDs and Nepali spelling, and excludes contact phone numbers. The export contains only students with approval snapshots. A cohort with any incomplete review or missing approved identity cannot be marked ready.
 
 Upload the actual .xlsx file intended for submission. Use one worksheet, up to 500 rows, and the export headers on the first row. The check can reconcile rows in any order. It flags missing and extra students, duplicates, unapproved records, missing headers, formulas and unsupported cell types. For birth dates, supply text and an explicit AD or BS calendar. The checker accepts dates that represent the same day using the supported calendar conversion. Paste values into text-formatted cells.
 
@@ -172,3 +186,13 @@ Run `npm --prefix backend run test:intelligence` on Node 22 from the repository 
 An exact extraction has one candidate matching the fixture value. Nepali fixture rendering depends on an installed font such as Nirmala UI or Noto Sans Devanagari. These examples contain printed, labeled synthetic fields. The test results do not measure performance on school records. The review screen shows the extraction method for new candidates and labels Tesseract confidence as a page-level score. Complex tables, handwriting, poor scans and unlabelled fields still need human review. Previously extracted documents retain their stored results.
 
 To try the optional advisory against a configured provider, use a synthetic-only demo run. Set PRAMAAN_DEMO_SYNTHETIC_AI=1 and the three VERIFICATION_AI environment variables before starting that run. Initialization stays offline. The provider can return a narrow observation about selected ambiguous name pairs. It cannot change a deterministic finding or approve a registration. The tests verify request shape, one bounded retry on a transient failure, and rejection of invalid replies using a mock provider. Live AI and SMS delivery have not been verified.
+
+## Grade 12 presenter rehearsal and provider trials
+
+The [presenter guide](PRESENTER_GUIDE.md) contains a repeatable Grade 12 rehearsal, the steps to reproduce the workbook failure at I2, and setup instructions for optional synthetic image and SMS trials. The local rehearsal uses fictional documents and a copyable student link. External trials require your provider and, for SMS, an HTTPS origin and a test phone.
+
+## Automatic vision evidence
+
+To enable automatic vision on academic records, set PRAMAAN_VISION_PIPELINE=1 and configure VERIFICATION_AI_URL, VERIFICATION_AI_API_KEY and VISION_AI_MODEL. The provider must support Chat Completions with image inputs and JSON schema responses. VISION_DOCUMENT_CATEGORIES can override the default previous-academic-record category with a comma-separated list. Enable it only for documents authorized for that provider. The local launcher leaves automatic vision disabled by default.
+
+Pramaan reads eligible files in the document queue and on direct upload. Vision candidates include a page, quoted text, and model-reported field confidence. Local text extraction still runs. The queue requires human confirmation for conflicting or low-confidence candidates, and assignment reuses saved results. Verification flags confidence below 75% or disagreements with local extraction. Approval requires a staff decision. Provider failure leaves the local OCR results available and a status explains the fallback.

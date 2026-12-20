@@ -89,7 +89,9 @@ export function sessionConfiguration(env = process.env) {
   if (production && (!origin || !origin.startsWith('https://'))) {
     throw new Error('An HTTPS APP_ORIGIN is required in production mode.')
   }
-  return { secret, secure, origin, trustLoopbackProxy: env.SESSION_TRUST_LOOPBACK_PROXY === 'true' }
+  const combinedStaff = env.NODE_ENV === 'development' && env.PRAMAAN_LOCAL_ADMIN_WORKFLOW === '1'
+    && ['localhost', '127.0.0.1', '[::1]'].includes(parsedOrigin?.hostname ?? '')
+  return { secret, secure, origin, trustLoopbackProxy: env.SESSION_TRUST_LOOPBACK_PROXY === 'true', combinedStaff }
 }
 
 export function createSession(database: DatabaseSync, config: ReturnType<typeof sessionConfiguration>) {

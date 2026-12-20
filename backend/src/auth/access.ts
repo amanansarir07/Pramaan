@@ -11,17 +11,17 @@ declare global {
   }
 }
 
-export function currentUser(request: Request, repository: AuthRepository): UserIdentity | undefined {
+export function currentUser(request: Request, repository: AuthRepository, combinedStaff = false): UserIdentity | undefined {
   if (!request.session.userId || (request.session.absoluteExpiresAt ?? 0) <= Date.now()) return
   const account = repository.byId(request.session.userId)
   if (!account || account.active !== 1 || account.version !== request.session.version) return
   const { id, username, displayName, role } = account
-  return { id, username, displayName, role }
+  return { id, username, displayName, role, ...(role === 'Administrator' && combinedStaff ? { combinedStaff: true } : {}) }
 }
 
-export function authenticate(repository: AuthRepository): RequestHandler {
+export function authenticate(repository: AuthRepository, combinedStaff = false): RequestHandler {
   return (request, response, next) => {
-    const user = currentUser(request, repository)
+    const user = currentUser(request, repository, combinedStaff)
     if (!user) {
       response.status(401).json({ error: 'Sign in to continue.' })
       return
@@ -31,10 +31,13 @@ export function authenticate(repository: AuthRepository): RequestHandler {
   }
 }
 
+export function hasRole(user: UserIdentity | undefined, role: Role) {
+  return !!user && (user.role === role || (user.role === 'Administrator' && user.combinedStaff === true))
+}
+
 export function permit(...roles: Role[]) {
   return (request: Pick<Request, 'authUser'>, response: Response, next: NextFunction) => {
-    const role = request.authUser?.role
-    if (!role || !roles.includes(role)) {
+    if (!roles.some(role => hasRole(request.authUser, role))) {
       response.status(403).json({ error: 'Your role does not allow this action.' })
       return
     }

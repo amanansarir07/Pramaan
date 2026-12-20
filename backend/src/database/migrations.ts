@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { registerAuditIdentity } from '../auth/identity.js'
 import { authSchema } from './auth-schema.js'
 import { reviewSchema } from './review-schema.js'
+import { class10Key, isClass12 } from '../registrations/class10-repository.js'
 
 const migrations = [
   `CREATE TABLE registrations (
@@ -213,10 +214,43 @@ const migrations = [
     report_json TEXT NOT NULL CHECK(json_valid(report_json))
   ) STRICT;
   CREATE INDEX submission_checks_cohort ON submission_checks(cohort, sequence DESC);`,
+  `ALTER TABLE document_extractions ADD COLUMN vision_json TEXT;
+  ALTER TABLE document_inbox ADD COLUMN vision_json TEXT;`,
+  `CREATE TABLE class10_records (
+    school_key TEXT NOT NULL,
+    student_key TEXT NOT NULL,
+    source TEXT NOT NULL,
+    academic_year TEXT NOT NULL,
+    fields_json TEXT NOT NULL CHECK(json_valid(fields_json)),
+    PRIMARY KEY (school_key, student_key)
+  ) STRICT;
+  DROP TRIGGER validate_registration_transition;
+  CREATE TRIGGER validate_registration_transition BEFORE UPDATE OF status ON registration_workflow
+  WHEN OLD.status <> NEW.status AND NOT (
+    (OLD.status = 'Draft' AND NEW.status = 'Documents uploaded') OR
+    (OLD.status = 'Draft' AND NEW.status = 'Verification pending' AND EXISTS (
+      SELECT 1 FROM registrations r JOIN class10_records c
+        ON c.school_key = class10_key(r.school_name) AND c.student_key = class10_key(r.profile ->> 'studentId')
+      WHERE r.id = OLD.registration_id AND is_class12(r.grade) = 1
+    )) OR
+    (OLD.status = 'Documents uploaded' AND NEW.status IN ('Verification pending', 'Draft')) OR
+    (OLD.status = 'Verification pending' AND NEW.status IN ('Under review', 'Corrections required', 'Draft')) OR
+    (OLD.status = 'Under review' AND NEW.status IN ('Verification pending', 'Corrections required', 'Approved', 'Draft')) OR
+    (OLD.status = 'Corrections required' AND NEW.status = 'Verification pending')
+  ) BEGIN
+    SELECT RAISE(ABORT, 'Registration status transition is not allowed.');
+  END;`,
+  `CREATE TABLE initial_student_sms (
+    registration_id TEXT PRIMARY KEY REFERENCES registrations(id) ON DELETE CASCADE,
+    created_by TEXT NOT NULL REFERENCES users(id),
+    queued_at INTEGER NOT NULL
+  ) STRICT;`,
 ]
 
 export function migrateDatabase(database: DatabaseSync) {
   registerAuditIdentity(database)
+  database.function('class10_key', { deterministic: true }, class10Key)
+  database.function('is_class12', { deterministic: true }, (grade) => Number(typeof grade === 'string' && isClass12(grade)))
   // Read the version after taking the write lock so concurrent startups cannot apply it twice.
   database.exec('BEGIN IMMEDIATE')
   try {

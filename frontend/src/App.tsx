@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import AuthGate from './auth/AuthGate'
 import UserManagement from './auth/UserManagement'
-import { useAuth } from './auth/session'
+import { canWorkAs, useAuth } from './auth/session'
 import AppLayout from './layouts/AppLayout'
 import ConnectionStatus from './components/ConnectionStatus'
 import StudentConfirmation from './registrations/StudentConfirmation'
@@ -29,9 +29,10 @@ function WorkspaceApp() {
   const registrationId = /^#registrations\/([^/]+)$/.exec(route)?.[1]
   const ocrRoute = /^#registrations\/([^/]+)\/documents\/([^/]+)\/ocr$/.exec(route)
   const verificationRoute = /^#registrations\/([^/]+)\/verification$/.exec(route)
+  const canAccessRecords = canWorkAs(user, 'Registration Officer') || canWorkAs(user, 'Reviewer')
   const registrationsPage = route === '#registrations' || registrationId || ocrRoute || verificationRoute
 
-  if (route === '#users' || (registrationsPage && user.role === 'Administrator')) {
+  if (route === '#users' || (registrationsPage && !canAccessRecords)) {
     return (
       <AppLayout activePage={route === '#users' && user.role === 'Administrator' ? 'users' : 'overview'}>
         {route === '#users' && user.role === 'Administrator' ? <UserManagement /> : (
@@ -47,20 +48,20 @@ function WorkspaceApp() {
   }
 
   if (route === '#submission') {
-    return <AppLayout activePage="registrations">
-      {user.role === 'Administrator' ? <h1>Access restricted</h1> : <SubmissionWorkspace />}
+    return <AppLayout activePage="submission">
+      {!canAccessRecords ? <h1>Access restricted</h1> : <SubmissionWorkspace key={search} search={search} />}
     </AppLayout>
   }
 
   if (route === '#follow-up') {
-    return <AppLayout activePage="overview">
-      {user.role === 'Administrator' ? <h1>Access restricted</h1> : <FollowUp key={search} search={search} />}
+    return <AppLayout activePage="follow-up">
+      {!canAccessRecords ? <h1>Access restricted</h1> : <FollowUp key={search} search={search} />}
     </AppLayout>
   }
 
   if (route === '#document-inbox') {
-    return <AppLayout activePage="registrations">
-      {user.role === 'Registration Officer' ? <DocumentInbox /> : <div className="page-heading">
+    return <AppLayout activePage="document-inbox">
+      {canWorkAs(user, 'Registration Officer') ? <DocumentInbox /> : <div className="page-heading">
         <h1>Access restricted</h1>
         <p>Registration officers manage the document queue.</p>
         <a href="#overview">Back to your workspace</a>
@@ -69,8 +70,11 @@ function WorkspaceApp() {
   }
 
   if (registrationsPage) {
+    const filters = new URLSearchParams(search)
+    const activePage = route !== '#registrations' ? 'registrations' : filters.get('class10') === 'flagged' ? 'flagged'
+      : filters.get('status') === 'Approved' ? 'approved' : 'registrations'
     return (
-      <AppLayout activePage="registrations">
+      <AppLayout activePage={activePage}>
         {ocrRoute
           ? <RegistrationOcr key={hash} registrationId={ocrRoute[1]} documentId={ocrRoute[2]} />
           : verificationRoute
@@ -103,7 +107,7 @@ function WorkspaceApp() {
     )
   }
 
-  if (user.role !== 'Administrator') {
+  if (canAccessRecords) {
     return <AppLayout activePage="overview"><RegistrationDashboard /></AppLayout>
   }
 

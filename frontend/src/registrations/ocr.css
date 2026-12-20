@@ -1,4 +1,4 @@
-﻿.ocr-filename,
+.ocr-filename,
 .ocr-fields dd {
   overflow-wrap: anywhere;
 }
@@ -38,9 +38,9 @@
   min-height: 340px;
   place-items: center;
   overflow: hidden;
-  border: 1px solid #e0e5e1;
+  border: 1px solid var(--border);
   border-radius: 6px;
-  background: #f7f6f2;
+  background: var(--canvas);
 }
 
 .ocr-preview img {
@@ -57,7 +57,7 @@
 
 .ocr-preview-frame p {
   padding: 16px;
-  color: #5f6c72;
+  color: var(--ink-muted);
   font-size: 14px;
 }
 
@@ -68,24 +68,24 @@
 }
 
 .ocr-result [data-status="Failed"] {
-  background: #fcf0ed;
-  color: #952e24;
+  background: var(--danger-surface);
+  color: var(--danger-ink);
 }
 
 .ocr-result [data-status="Pending"],
 .ocr-result [data-status="Processing"] {
-  background: #f0f3f5;
-  color: #516575;
+  background: var(--surface-muted);
+  color: var(--ink-muted);
 }
 
 .ocr-fields > div {
   padding: 7px 0;
-  border-bottom: 1px solid #e3e6e3;
+  border-bottom: 1px solid var(--border);
 }
 
 .ocr-fields dt {
   margin-bottom: 3px;
-  color: #465963;
+  color: var(--ink-muted);
   font-size: 13px;
   font-weight: 600;
 }
@@ -106,7 +106,7 @@
 
 .ocr-fields small,
 .ocr-page-sources {
-  color: #5f6c72;
+  color: var(--ink-muted);
   font-size: 12px;
 }
 
@@ -117,14 +117,14 @@
 
 .ocr-original summary {
   cursor: pointer;
-  color: #166d65;
+  color: var(--accent);
   font-size: 14px;
   font-weight: 600;
 }
 
 .ocr-original summary:focus-visible,
 .ocr-edit-field :is(select, textarea):focus-visible {
-  outline: 2px solid #16776e;
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
@@ -136,9 +136,9 @@
   max-height: 320px;
   overflow: auto;
   padding: 10px;
-  border: 1px solid #e0e5e1;
+  border: 1px solid var(--border);
   border-radius: 6px;
-  background: #fcfbf8;
+  background: var(--surface-warm);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: 13px;
@@ -146,7 +146,7 @@
 
 .ocr-review {
   padding-top: 13px;
-  border-top: 1px solid #e3e6e3;
+  border-top: 1px solid var(--border);
 }
 
 .ocr-review h3 {

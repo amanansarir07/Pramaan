@@ -1,34 +1,39 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { Router, type RequestHandler } from 'express'
-import { permit } from '../auth/access.js'
+import { hasRole, permit } from '../auth/access.js'
 import { validateDocument } from '../documents/router.js'
 import multer from 'multer'
 import { ReviewConflict } from '../review/service.js'
 import type { Registration, RegistrationRepository } from './repository.js'
 import { SqliteRegistrationRepository } from './sqlite-repository.js'
 import type { VerificationRepository } from '../verification/repository.js'
+import { verifyEvidence } from '../verification/compare.js'
 import { fields, validateRegistration } from './router.js'
+import { studentLinkLifetime as lifetime, studentSmsMessage, studentSmsPrompt } from './student-message.js'
 
-const editable = ['studentFullName', 'nepaliName', 'dateOfBirth', 'dateCalendar', 'guardianNames', 'schoolName', 'previousSchool', 'grade', 'academicYear'] as const
-const lifetime = 48 * 60 * 60 * 1000
+const editable = ['studentFullName', 'nepaliName', 'dateOfBirth', 'dateCalendar', 'guardianNames', 'symbolNumber', 'schoolName', 'previousSchool', 'grade', 'academicYear'] as const
+const class10Fields = { studentName: 'studentFullName', studentNameNepali: 'nepaliName', dateOfBirth: 'dateOfBirth',
+  guardianNames: 'guardianNames', symbolNumber: 'symbolNumber' } as const
 const upload = multer({ defParamCharset: 'utf8', limits: { files: 1, fileSize: 5 * 1024 * 1024, fields: 1, fieldSize: 8192, parts: 3 } }).single('file')
 const digest = (token: string) => createHash('sha256').update(token).digest('hex')
 
 function studentFields(record: Registration) {
-  return Object.fromEntries(([...editable, 'studentId', 'symbolNumber'] as const).map(key => [key, record[key] ?? '']))
+  return Object.fromEntries(([...editable, 'studentId'] as const).map(key => [key, record[key] ?? '']))
 }
 
-export function smsProvider(origin?: string) {
-  const url = process.env.STUDENT_SMS_WEBHOOK_URL
-  const key = process.env.STUDENT_SMS_WEBHOOK_KEY
+export function smsProvider(origin?: string, env = process.env, send = fetch) {
+  const url = env.STUDENT_SMS_WEBHOOK_URL
+  const key = env.STUDENT_SMS_WEBHOOK_KEY
   if (!url || !key || !origin) return undefined
   try {
     const endpoint = new URL(url)
     const publicOrigin = new URL(origin)
     if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || publicOrigin.protocol !== 'https:') return undefined
+    const allowedDestination = env.STUDENT_SMS_ALLOWED_DESTINATION?.replace(/[ ()-]/g, '')
     return async (phone: string, message: string, dispatchId: string) => {
-      const result = await fetch(endpoint, {
+      if (allowedDestination && phone.replace(/[ ()-]/g, '') !== allowedDestination) return false
+      const result = await send(endpoint, {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8000),
         headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', 'Idempotency-Key': dispatchId },
         body: JSON.stringify({ to: phone, message }),
@@ -64,15 +69,24 @@ export function studentReviewRouters(database: DatabaseSync, repository: Registr
   let nextCleanup = 0
   let uploads = 0
 
+  function flaggedFields(record: Registration) {
+    const snapshot = verification.snapshot(record)
+    if (snapshot.documents.class10 !== 'matched') return []
+    return verifyEvidence({ ...snapshot, documents: { total: 0 } }).flatMap(finding => {
+      const field = class10Fields[finding.field as keyof typeof class10Fields]
+      return field && finding.status !== 'Match' ? [field] : []
+    })
+  }
+
   staff.get('/:id/student-review', async (request, response) => {
     const record = await repository.findById(request.params.id)
     if (!record) {
       response.status(404).json({ error: 'Registration not found.' })
       return
     }
-    response.json({ smsAvailable: !!sendSms, canDecide: request.authUser?.role === 'Reviewer' && record.status !== 'Approved',
+    response.json({ smsAvailable: !!sendSms, canDecide: hasRole(request.authUser, 'Reviewer') && record.status !== 'Approved',
       evidenceVersion: verification.snapshot(record).fingerprint,
-      importOriginal: request.authUser?.role === 'Reviewer'
+      importOriginal: hasRole(request.authUser, 'Reviewer')
         ? JSON.parse(String(database.prepare('SELECT original_json FROM registration_imports WHERE registration_id = ?').get(record.id)?.original_json ?? 'null')) : null,
       invitations: list.all(request.params.id).map(row => ({
       ...row, decision: row.decision ? JSON.parse(String(row.decision)) : null, expired: Number(row.expiresAt) <= Date.now(), response: row.response ? JSON.parse(String(row.response)) : null,
@@ -102,12 +116,12 @@ export function studentReviewRouters(database: DatabaseSync, repository: Registr
     let delivery = 'Local outbox'
     if (sms && sendSms && record.phone) {
       const link = new URL('/#student/' + token, origin).href
-      const sent = await sendSms(record.phone, 'Review your Pramaan registration within 48 hours: ' + link,
+      const sent = await sendSms(record.phone, studentSmsMessage(link),
         'pramaan-invitation-' + digest(token)).catch(() => false)
       delivery = sent ? 'Accepted by SMS provider' : 'SMS dispatch failed or unconfirmed'
       database.prepare('UPDATE student_invitations SET delivery_status = ? WHERE sequence = ?').run(delivery, id)
     }
-    response.status(201).json({ token, expiresAt: now + lifetime, delivery })
+    response.status(201).json({ token, expiresAt: now + lifetime, delivery, message: studentSmsPrompt })
   })
 
   staff.post('/:id/student-review/:invitationId/decision', permit('Reviewer'), (request, response) => {
@@ -233,7 +247,7 @@ export function studentReviewRouters(database: DatabaseSync, repository: Registr
     const decision = previous?.decision ? JSON.parse(String(previous.decision)) : null
     const followUp = decision?.returned ? { note: decision.note,
       fields: Object.entries(decision.decisions).filter(([, value]) => value === 'return').map(([key]) => key) } : null
-    response.json({ values: studentFields(record), documents, followUp, expiresAt: response.locals.invitation.expires_at })
+    response.json({ values: studentFields(record), documents, followUp, flaggedFields: flaggedFields(record), expiresAt: response.locals.invitation.expires_at })
   })
 
   student.post('/', authorize, (request, response, next) => {
@@ -277,6 +291,10 @@ export function studentReviewRouters(database: DatabaseSync, repository: Registr
       return
     }
     if (mode === 'correct') {
+      if (flaggedFields(record).length && !attachment) {
+        response.status(400).json({ error: 'Attach a supporting document so your school can verify the correction.' })
+        return
+      }
       for (const key of editable) {
         if (!Object.hasOwn(data.changes ?? {}, key)) continue
         const value: unknown = data.changes[key]
@@ -310,5 +328,5 @@ export function studentReviewRouters(database: DatabaseSync, repository: Registr
     }
     response.status(201).json({ receipt })
   })
-  return { staff, student }
+  return { staff, student, smsAvailable: !!sendSms }
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { api, setCsrfToken } from '../lib/api'
+import Brand from '../components/Brand'
 import { Button } from '../components/Button'
 import { Field } from '../components/Field'
 import { Alert, LoadingState, LoadError } from '../components/Feedback'
@@ -39,17 +40,18 @@ function Login({ signIn, expired }: {
   return (
     <main className="login-screen">
       <section className="login-brand-panel" aria-label="Pramaan">
-        <div className="login-brand">
-          <span>Pramaan<span className="brand-dot">.</span></span>
-          <small lang="ne">प्रमाण</small>
+        <Brand />
+        <div className="login-identity">
+          <p className="login-kicker">Grade 12 registration</p>
+          <p className="login-statement">Review records before submission.</p>
+          <p className="login-caption">Student details, supporting documents, and approval in one workspace.</p>
         </div>
-        <p>Student registration and document review</p>
         <span className="login-event">Catalyst 2026</span>
       </section>
       <section className="login-panel" aria-labelledby="login-title">
         <div className="login-content">
           <h1 id="login-title">Staff sign-in</h1>
-          <p className="muted">Use your institution-issued Pramaan account.</p>
+          <p className="muted">Use your staff account to continue.</p>
           {expired && !problem && <Alert tone="info">Your session ended. Sign in again to continue.</Alert>}
           {problem && <Alert>{problem}</Alert>}
           <form className="login-form" onSubmit={submit}>

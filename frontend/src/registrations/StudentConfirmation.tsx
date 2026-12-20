@@ -5,9 +5,9 @@ import './registrations.css'
 
 import { studentLabels } from './studentLabels'
 
-const editable = Object.keys(studentLabels).filter(key => !['studentId', 'symbolNumber'].includes(key))
+const editable = Object.keys(studentLabels).filter(key => key !== 'studentId')
 const calendarNames: Record<string, string> = { AD: 'AD / Gregorian', BS: 'BS / Bikram Sambat' }
-type StudentRecord = { values: Record<string, string>; documents: { label: string }[]; expiresAt: number; followUp?: { fields: string[]; note: string } | null }
+type StudentRecord = { values: Record<string, string>; documents: { label: string }[]; expiresAt: number; flaggedFields?: string[]; followUp?: { fields: string[]; note: string } | null }
 
 async function studentRequest<T>(token: string, options: RequestInit = {}) {
   const response = await fetch('/api/student-review', {
@@ -41,7 +41,10 @@ export default function StudentConfirmation({ token }: { token: string }) {
 
   useEffect(() => {
     const controller = new AbortController()
-    studentRequest<StudentRecord>(token, { signal: controller.signal }).then(setRecord).catch(failure => {
+    studentRequest<StudentRecord>(token, { signal: controller.signal }).then(data => {
+      setRecord(data)
+      setCorrecting(Boolean(data.flaggedFields?.length))
+    }).catch(failure => {
       if (!controller.signal.aborted) reportError(failure)
     })
     return () => controller.abort()
@@ -89,6 +92,10 @@ export default function StudentConfirmation({ token }: { token: string }) {
       <section className="panel inbox-panel">
         <h2>Registration details <small lang="ne">दर्ता विवरण</small></h2>
         <p>Respond by {new Date(record.expiresAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}.</p>
+        {!!record.flaggedFields?.length && <Alert tone="warning">
+          <strong>Check these details against your Class 10 record</strong>
+          <ul>{record.flaggedFields.map(field => <li key={field}>{studentLabels[field]?.[0] ?? field}</li>)}</ul>
+        </Alert>}
         {record.followUp && <Alert tone="info">
           <strong>Your school requested a new response</strong>
           <p>{record.followUp.fields.map(field => studentLabels[field]?.[0] ?? field).join(', ')}</p>
@@ -109,7 +116,8 @@ export default function StudentConfirmation({ token }: { token: string }) {
             <h2>Request corrections <small lang="ne">सच्याउन अनुरोध गर्नुहोस्</small></h2>
             <p>Edit the fields that need correction. Use YYYY-MM-DD and select the calendar for birth dates.</p>
             <fieldset className="registration-fields" disabled={busy}>
-              {editable.map(name => <label key={name}><FieldLabel name={name} />
+              {[...editable].sort((a, b) => Number(record.flaggedFields?.includes(b) ?? false) - Number(record.flaggedFields?.includes(a) ?? false)).map(name => <label key={name}><FieldLabel name={name} />
+                {record.flaggedFields?.includes(name) && <small>Flagged for review</small>}
                 {name === 'dateCalendar' ? <select name={name} defaultValue={record.values[name]}>
                   <option value="">Select calendar</option><option value="AD">AD / Gregorian (ईस्वी सन्)</option><option value="BS">BS / Bikram Sambat (विक्रम संवत्)</option>
                 </select> : <input name={name} defaultValue={record.values[name]} />}
@@ -118,8 +126,8 @@ export default function StudentConfirmation({ token }: { token: string }) {
             <label>Explain what needs to change <small lang="ne">के सच्याउनुपर्छ लेख्नुहोस्</small>
               <textarea name="note" maxLength={1500} rows={4} required disabled={busy} />
             </label>
-            <label>Supporting file (optional, PDF or image up to 5 MB) <small lang="ne">प्रमाण कागजात (वैकल्पिक)</small>
-              <input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png" disabled={busy} />
+            <label>Supporting proof ({record.flaggedFields?.length ? 'required' : 'optional'}, PDF or image up to 5 MB) <small lang="ne">प्रमाण कागजात</small>
+              <input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png" required={!!record.flaggedFields?.length} disabled={busy} />
             </label>
           </> : <p>Confirm if the details are correct, or ask your school to update them.</p>}
           <div className="registration-actions">
